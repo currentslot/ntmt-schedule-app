@@ -6,8 +6,6 @@
 
 <p align="center">
   Неофициальное приложение для Android. Расписание с публичной страницы <a href="https://nti.urfu.ru/schedule-ntmt">nti.urfu.ru/schedule-ntmt</a>.<br>
-  Создано с помощью Claude Code | Grok Build.
-</p>
 
 <p align="center">
   <a href="https://github.com/currentslot/ntmt-schedule-app/releases/latest"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-Release-B3261E?style=for-the-badge" alt="Скачать"></a>
@@ -90,10 +88,5 @@
 ## Сборка
 
 Kotlin и Jetpack Compose, Gradle 8.9, JDK 17. Откройте в Android Studio папку, где лежит `settings.gradle.kts`.
-
-Приватные файлы в репозиторий не входят (см. `.gitignore`):
-
-- `app/google-services.json` — настройки вашего проекта Firebase для уведомлений. Образец: `app/google-services.json.example`.
-- Ключ подписи (`*.jks`) и `local.properties`. Для release-сборки укажите в `local.properties` значения `ntmt.store.file`, `ntmt.store.password`, `ntmt.key.alias`, `ntmt.key.password` или задайте переменные окружения `NTMT_STORE_FILE`, `NTMT_STORE_PASSWORD`, `NTMT_KEY_ALIAS`, `NTMT_KEY_PASSWORD`.
 
 Сборка: `./gradlew assembleRelease`
