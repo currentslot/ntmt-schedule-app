@@ -241,7 +241,7 @@ internal fun BackupBlock(backup: BackupState, prefs: Prefs, vaultKey: Any? = nul
                 OutlinedButton(
                     onClick = { WorkManager.getInstance(ctx).cancelUniqueWork(Backup.NOW) },
                     shape = Ui.Inner,
-                    modifier = Modifier.weight(1f).height(48.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).snowCap(depth = 5.dp),
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
@@ -253,7 +253,7 @@ internal fun BackupBlock(backup: BackupState, prefs: Prefs, vaultKey: Any? = nul
                     onClick = { Backup.runNow(ctx, cabinet = false) },
                     enabled = backup.dest != null,
                     shape = Ui.Inner,
-                    modifier = Modifier.weight(1f).height(48.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).snowCap(depth = 5.dp),
                 ) {
                     Text("Сделать копию сейчас", maxLines = 1)
                 }

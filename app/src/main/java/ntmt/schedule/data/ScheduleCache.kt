@@ -9,6 +9,7 @@ import java.io.FileOutputStream
 object ScheduleCache {
     private const val FILE = "schedule-cache.json"
 
+    @Synchronized
     fun save(ctx: Context, catalog: Catalog, groups: Map<String, GroupWeeks>) {
         val root = JSONObject()
         root.put("savedAt", System.currentTimeMillis())
@@ -16,6 +17,8 @@ object ScheduleCache {
             "catalog",
             JSONObject()
                 .put("updateDt", catalog.updateDt)
+                .put("ntiUpdate", catalog.ntiUpdate)
+                .put("ntiSemester", catalog.ntiSemester)
                 .put("semesterId", catalog.semesterId)
                 .put("semesterTitle", catalog.semesterTitle)
                 .put("weekTypeNumerator", catalog.weekTypeNumerator)
@@ -35,7 +38,13 @@ object ScheduleCache {
                     slots.forEach { (k, lessons) ->
                         val a = JSONArray()
                         lessons.forEach { l ->
-                            a.put(JSONObject().put("n", l.n ?: JSONObject.NULL).put("a", l.a ?: JSONObject.NULL).put("p", l.p ?: JSONObject.NULL))
+                            a.put(
+                                JSONObject()
+                                    .put("n", l.n ?: JSONObject.NULL)
+                                    .put("a", l.a ?: JSONObject.NULL)
+                                    .put("p", l.p ?: JSONObject.NULL)
+                                    .put("g", l.g ?: JSONObject.NULL),
+                            )
                         }
                         s.put(k, a)
                     }
@@ -58,6 +67,7 @@ object ScheduleCache {
         sweep(ctx)
     }
 
+    @Synchronized
     fun import(ctx: Context, text: String): Pair<Catalog, Map<String, GroupWeeks>>? {
         val file = File(ctx.filesDir, FILE)
         val previous = if (file.exists()) try { file.readText() } catch (_: Exception) { null } else null
@@ -67,6 +77,7 @@ object ScheduleCache {
         return loaded
     }
 
+    @Synchronized
     fun load(ctx: Context): Pair<Catalog, Map<String, GroupWeeks>>? {
         sweep(ctx)
         val f = File(ctx.filesDir, FILE)
@@ -79,6 +90,8 @@ object ScheduleCache {
             for (i in 0 until namesArr.length()) names += namesArr.getString(i)
             val catalog = Catalog(
                 updateDt = c.getString("updateDt"),
+                ntiUpdate = c.optString("ntiUpdate", ""),
+                ntiSemester = c.optInt("ntiSemester", 0),
                 semesterId = c.getInt("semesterId"),
                 semesterTitle = c.getString("semesterTitle"),
                 groups = names,
@@ -94,13 +107,14 @@ object ScheduleCache {
                 val name = keys.next()
                 groups[name] = parse(g.getJSONArray(name))
             }
-            val hash = c.optString("hash").ifBlank { NtmtApi.contentHash(groups) }
+            val hash = c.optString("hash").ifBlank { NtmtApi.contentHash(groups).substringAfter(':') }
             catalog.copy(hash = hash) to groups
         } catch (_: Exception) {
             null
         }
     }
 
+    @Synchronized
     fun sweep(ctx: Context) {
         val dir = ctx.filesDir
         val file = File(dir, FILE)
@@ -189,6 +203,7 @@ object ScheduleCache {
                             n = o.optString("n").takeIf { it.isNotBlank() && it != "null" },
                             a = o.opt("a")?.toString()?.takeIf { it != "null" && it.isNotBlank() },
                             p = o.optString("p").takeIf { it.isNotBlank() && it != "null" },
+                            g = o.optString("g").takeIf { it.isNotBlank() && it != "null" },
                         )
                     }
                     slots[pair] = list

@@ -7,6 +7,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -76,6 +79,7 @@ object NtmtApi {
     }
 
     fun pairTime(group: String, key: String): String {
+        if (Nti.owns(group)) return Nti.time(key)
         val n = PAIRS.indexOf(key) + 1
         val table = if (courseOdd(group)) BELLS_ODD else BELLS_EVEN
         return table[n].orEmpty()
@@ -83,7 +87,7 @@ object NtmtApi {
 
     fun pairRanges(group: String, key: String): List<Pair<String, String>> {
         val raw = pairTime(group, key)
-        if (raw.isBlank()) return emptyList()
+        if (raw.isBlank() || (Nti.owns(group) && key.firstOrNull()?.isDigit() == true)) return emptyList()
         return raw.split("/").mapNotNull { chunk ->
             val parts = chunk.trim().split(Regex("[–—-]")).map { it.trim() }.filter { it.isNotEmpty() }
             if (parts.size >= 2) parts[0] to parts[1] else null
@@ -134,7 +138,56 @@ object NtmtApi {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    fun load(): Pair<Catalog, Map<String, GroupWeeks>> {
+    suspend fun load(
+        cached: Pair<Catalog, Map<String, GroupWeeks>>?,
+        selected: String?,
+        foreground: Boolean,
+    ): Pair<Catalog, Map<String, GroupWeeks>> = coroutineScope {
+        val institute = Nti.owns(selected)
+        val college = if (foreground || !institute) async(Dispatchers.IO) { runCatching { loadCollege() } } else null
+        val nti = if (foreground || institute) async(Dispatchers.IO) { runCatching {
+            val active = JSONArray(get("$BASE/api/schedule/active_semester/nti"))
+            val semester = (0 until active.length()).map { active.getJSONObject(it) }
+                .first { it.optBoolean("active") }.getInt("semester_id")
+            val dt = parseUpdateDt(get("$BASE/api/schedule/update_dt/nti"))
+            val forms = (1..3).map { form -> async(Dispatchers.IO) {
+                runCatching {
+                    val raw = JSONObject(get("$BASE/api/schedule/nti/1/$form/$semester"))
+                    check(raw.length() > 0)
+                    raw.keys().asSequence().associate { key ->
+                        Nti.PREFIX + key.trim() to parseWeeks(raw.getJSONArray(key)).map { week ->
+                            week.mapKeys { Nti.day(it.key) }
+                        }
+                    }
+                }.getOrNull()
+            } }.map { it.await() }
+            check(forms.any { it != null }) { "Нет расписания НТИ" }
+            val groups = forms.filterNotNull().flatMap { it.entries }.associate { it.toPair() }.toMutableMap()
+            // An unavailable form must not make its groups appear to have been removed.
+            if (forms.any { it == null }) cached?.second?.forEach { (name, weeks) ->
+                if (Nti.owns(name)) groups.putIfAbsent(name, weeks)
+            }
+            Triple(semester, dt, groups)
+        } } else null
+        val c = college?.await()
+        val n = nti?.await()
+        if (institute && n?.isFailure == true && cached != null) n.getOrThrow()
+        if (!institute && selected != null && c?.isFailure == true && cached != null) c.getOrThrow()
+        val a = c?.getOrNull()
+        val b = n?.getOrNull()
+        if (a == null && b == null) throw (c?.exceptionOrNull() ?: n?.exceptionOrNull() ?: error("Нет данных"))
+        val old = cached?.second.orEmpty()
+        val groups = (a?.second ?: old.filterKeys { !Nti.owns(it) }) +
+            (b?.third ?: old.filterKeys(Nti::owns))
+        val date = today()
+        val catalog = a?.first ?: cached?.first ?: Catalog("", 0, "", emptyList(),
+            isNumerator(date), dayName(date), date.toString(), date.get(WeekFields.ISO.weekOfWeekBasedYear()))
+        catalog.copy(groups = groups.keys.sorted(), hash = contentHash(groups),
+            ntiUpdate = b?.second ?: cached?.first?.ntiUpdate.orEmpty(),
+            ntiSemester = b?.first ?: cached?.first?.ntiSemester ?: 0) to groups
+    }
+
+    private fun loadCollege(): Pair<Catalog, Map<String, GroupWeeks>> {
         val dt = fetchUpdateDt()
         val semRaw = JSONArray(get("$BASE/api/schedule/active_semester/ntmt?_=${System.currentTimeMillis()}"))
         val active = buildSet {
@@ -148,6 +201,7 @@ object NtmtApi {
             ?: active.minOrNull()
             ?: error("На сайте нет активного семестра")
         val raw = JSONObject(get("$BASE/api/schedule/ntmt/1/1/$sem?_=${System.currentTimeMillis()}"))
+        check(raw.length() > 0) { "Сайт вернул пустой список групп" }
         val groups = mutableMapOf<String, GroupWeeks>()
         val names = raw.keys().asSequence().toList().sorted()
         for (name in names) groups[name] = parseWeeks(raw.getJSONArray(name))
@@ -268,7 +322,7 @@ object NtmtApi {
 
     /** Единая дата обновления сайта. Пары могут поменяться и без неё, поэтому есть ещё хэш содержимого */
     private fun fetchUpdateDt(): String {
-        val body = get("$BASE/api/schedule/update_dt/nti?_=${System.currentTimeMillis()}", 8000, 8000)
+        val body = get("$BASE/api/schedule/update_dt/ntmt?_=${System.currentTimeMillis()}", 8000, 8000)
         return parseUpdateDt(body)
     }
 
@@ -284,46 +338,62 @@ object NtmtApi {
     /** Версия в User-Agent берётся из сборки, чтобы не устаревала */
     val USER_AGENT = "NTMT-Android/${ntmt.schedule.BuildConfig.VERSION_NAME.replace(' ', '-')} (${ntmt.schedule.BuildConfig.VERSION_CODE})"
 
-    private fun get(url: String, connectMs: Int = 15000, readMs: Int = 20000): String {
+    internal fun get(url: String, connectMs: Int = 15000, readMs: Int = 20000): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = connectMs
             readTimeout = readMs
             useCaches = false
-            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Accept", if (url.endsWith("/schedule")) "text/html" else "application/json")
             setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("Pragma", "no-cache")
             setRequestProperty("User-Agent", USER_AGENT)
         }
-        conn.inputStream.bufferedReader().use { return it.readText() }
+        try {
+            conn.inputStream.bufferedReader().use { return it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
-    /** Снимок расписания группы для уведомлений. Префикс версии: снимки старого формата не сравниваются */
-    fun snapshot(weeks: GroupWeeks): String = SNAPSHOT_PREFIX + sha256(weeksText(weeks))
+    private const val SNAPSHOT_PREFIX = "3:"
 
-    fun snapshotCurrent(snap: String?): Boolean = snap != null && snap.startsWith(SNAPSHOT_PREFIX) && snap.length == SNAPSHOT_PREFIX.length + 64
+    fun snapshot(weeks: GroupWeeks, includeSubgroup: Boolean = true): String =
+        SNAPSHOT_PREFIX + sha256(weeksText(weeks, includeSubgroup = includeSubgroup))
 
-    /** Хэш всего расписания: группы по алфавиту, дни и пары в одном порядке, чтобы порядок ключей JSON не влиял */
-    fun contentHash(groups: Map<String, GroupWeeks>): String {
-        val sb = StringBuilder()
-        for (name in groups.keys.sorted()) sb.append('#').append(name).append('\n').append(weeksText(groups.getValue(name)))
-        return sha256(sb.toString())
-    }
+    fun contentHash(groups: Map<String, GroupWeeks>): String = SNAPSHOT_PREFIX + sha256(buildString {
+        for (name in groups.keys.sorted()) {
+            appendField(name)
+            append(snapshot(groups.getValue(name)))
+        }
+    })
 
-    private const val SNAPSHOT_PREFIX = "2:"
+    fun hasSubgroupData(hash: String): Boolean = hash.startsWith(SNAPSHOT_PREFIX)
 
-    private fun weeksText(weeks: GroupWeeks): String {
-        val sb = StringBuilder()
+    // Формат должен совпадать с weeksText() в cloud-function/index.js.
+    private fun weeksText(weeks: GroupWeeks, includeSubgroup: Boolean): String = buildString {
         weeks.forEachIndexed { wi, week ->
             for (day in week.keys.sorted()) {
                 val slots = week.getValue(day)
                 for (pair in slots.keys.sorted()) {
-                    sb.append(wi).append('|').append(day).append('|').append(pair).append('|')
-                    slots.getValue(pair).forEach { sb.append(it.n).append('/').append(it.a).append('/').append(it.p).append(';') }
-                    sb.append('\n')
+                    val lessons = slots.getValue(pair)
+                    if (lessons.isEmpty()) continue
+                    append(wi).append(':')
+                    appendField(day)
+                    appendField(pair)
+                    append(lessons.size).append(':')
+                    lessons.forEach {
+                        appendField(it.n)
+                        appendField(it.a)
+                        appendField(it.p)
+                        if (includeSubgroup) appendField(it.g)
+                    }
                 }
             }
         }
-        return sb.toString()
+    }
+
+    private fun StringBuilder.appendField(value: String?) {
+        if (value == null) append("-:") else append(value.length).append(':').append(value)
     }
 
     private fun sha256(text: String): String {
@@ -399,6 +469,7 @@ object NtmtApi {
     }
 
     fun slotsFor(weeks: GroupWeeks, date: LocalDate): Map<String, List<Lesson>> {
+        for (week in weeks) week[date.toString()]?.let { return it }
         val idx = if (isNumerator(date)) 0 else 1
         val week = weeks.getOrNull(idx) ?: return emptyMap()
         return week[dayName(date)] ?: emptyMap()
@@ -406,7 +477,7 @@ object NtmtApi {
 
     fun ordered(slots: Map<String, List<Lesson>>): List<Pair<String, List<Lesson>>> {
         val extra = slots.keys.filter { it !in PAIRS && it != "null" }
-        return (PAIRS + extra).mapNotNull { k -> slots[k]?.takeIf { it.isNotEmpty() }?.let { k to it } }
+        return (PAIRS + extra.sortedBy(Nti::start)).mapNotNull { k -> slots[k]?.takeIf { it.isNotEmpty() }?.let { k to it } }
     }
 }
 

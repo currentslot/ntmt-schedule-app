@@ -13,13 +13,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -138,6 +136,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -151,8 +150,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -164,11 +165,13 @@ import ntmt.schedule.data.FilterCache
 import ntmt.schedule.data.GroupWeeks
 import ntmt.schedule.data.Lesson
 import ntmt.schedule.data.NtmtApi
+import ntmt.schedule.data.Nti
 import ntmt.schedule.data.PrefState
 import ntmt.schedule.data.Prefs
 import ntmt.schedule.data.ScheduleCache
 import ntmt.schedule.data.ru
 import ntmt.schedule.notify.Notify
+import ntmt.schedule.notify.ScheduleCheck
 import ntmt.schedule.WidgetOpen
 import ntmt.schedule.update.AppUpdate
 import ntmt.schedule.update.UpdateAuto
@@ -214,16 +217,14 @@ fun NtmtAppUi() {
 
     suspend fun pull() {
         try {
-            val loaded = withContext(Dispatchers.IO) { NtmtApi.load() }
+            val loaded = ScheduleCheck.refresh(ctx, prefs) ?: return
             catalog = loaded.first
             all = loaded.second
             err = null
             stale = false
             fetchFailed = false
-            ScheduleCache.save(ctx, loaded.first, loaded.second)
-            ScheduleWidget.refresh(ctx)
-            // Изменения, которые уже видны в приложении, не повторяются уведомлением
-            prefs.state.first().group?.let { g -> loaded.second[g]?.let { prefs.setSnapshot(NtmtApi.snapshot(it)) } }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val cached = withContext(Dispatchers.IO) { ScheduleCache.load(ctx) }
             if (cached != null) {
@@ -282,7 +283,7 @@ fun NtmtAppUi() {
     LaunchedEffect(Unit) {
         ntmt.schedule.UpdateOpen.events.collect { updates = true }
     }
-    // Каждый вход в приложение: проверка новой версии на GitHub по выбранному каналу
+    // При возвращении показываем данные, которые успел скачать фоновый воркер.
     val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(owner) {
         var first = true
@@ -290,6 +291,15 @@ fun NtmtAppUi() {
             if (event != androidx.lifecycle.Lifecycle.Event.ON_START) return@LifecycleEventObserver
             // Первый вход уже проверен при запуске выше
             if (first) { first = false; return@LifecycleEventObserver }
+            scope.launch {
+                if (refreshing) return@launch
+                val cached = withContext(Dispatchers.IO) { ScheduleCache.load(ctx) }
+                if (!refreshing && cached != null && cached.first != catalog) {
+                    catalog = cached.first
+                    all = cached.second
+                    err = null
+                }
+            }
             scope.launch(Dispatchers.IO) { try { UpdateAuto.run(ctx, force = false) } catch (_: Exception) {} }
         }
         owner.lifecycle.addObserver(watch)
@@ -329,8 +339,9 @@ fun NtmtAppUi() {
     }
 
     val overlay = remember { OverlayHost() }
+    val newYear by rememberNewYear(st.newYearEarly)
     NtmtTheme(dark = dark, materialYou = st.materialYou) {
-      androidx.compose.runtime.CompositionLocalProvider(LocalOverlay provides overlay) {
+      androidx.compose.runtime.CompositionLocalProvider(LocalOverlay provides overlay, LocalNewYear provides newYear) {
         if (!restored) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
             return@CompositionLocalProvider
@@ -477,11 +488,16 @@ internal fun HomeScaffold(
     var bellsTop by remember { mutableIntStateOf(0) }
     var moreTop by remember { mutableIntStateOf(0) }
     var groupMenu by remember { mutableStateOf(false) }
+    var versionBurst by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val groups = catalog?.groups.orEmpty()
+    var showNti by remember(st.group) { mutableStateOf(Nti.owns(st.group)) }
     BackHandler(enabled = groupMenu) { groupMenu = false }
-    LaunchedEffect(tab) { groupMenu = false }
+    LaunchedEffect(tab) {
+        groupMenu = false
+        if (tab != Tab.More) versionBurst = 0
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -493,14 +509,17 @@ internal fun HomeScaffold(
                 refreshing = refreshing,
                 updateReady = updateReady,
                 menuOpen = groupMenu,
-                onGroup = { if (groupMenu) groupMenu = false else if (groups.isNotEmpty()) groupMenu = true },
+                onGroup = { if (groupMenu) groupMenu = false else { showNti = Nti.owns(st.group); groupMenu = true } },
                 onSwap = { groupMenu = false; onSwap() },
                 onReload = onReload,
                 onUpdates = onUpdates,
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            NavigationBar(
+                modifier = Modifier.snowCap(inset = 0.dp, depth = 7.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
                 NavTab("Сегодня", Icons.Outlined.CalendarMonth, Icons.Filled.CalendarMonth, tab == Tab.Today) { if (tab == Tab.Today) todayTop++ else onTab(Tab.Today) }
                 NavTab("Неделя", Icons.Outlined.ViewWeek, Icons.Filled.ViewWeek, tab == Tab.Week) { if (tab == Tab.Week) weekTop++ else onTab(Tab.Week) }
                 NavTab("Звонки", Icons.Outlined.Notifications, Icons.Filled.Notifications, tab == Tab.Bells) { if (tab == Tab.Bells) bellsTop++ else onTab(Tab.Bells) }
@@ -511,7 +530,7 @@ internal fun HomeScaffold(
     ) { pad ->
         val g = st.group
         val weeks = g?.let { all[it] }
-        Box(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
+        Box(Modifier.padding(pad).fillMaxSize().padding(horizontal = Ui.ScreenGutter)) {
             var keepCabinet by remember { mutableStateOf(false) }
             if (tab == Tab.Cabinet) keepCabinet = true
             if (tab != Tab.Cabinet) {
@@ -533,7 +552,13 @@ internal fun HomeScaffold(
                     tab == Tab.Today -> TodayPane(g, weeks, offset, onOffset, st.showTomorrow, todayTop)
                     tab == Tab.Week -> WeekPane(catalog!!, g, weeks, st.highlightWeekToday, weekFilter, weekTop)
                     tab == Tab.Bells -> BellsPane(g, st.highlightCourse, bellsTop)
-                    else -> MorePane(st, catalog, prefs, g, onPickGroup, onPickGroup2, onUpdates, onImported, onOpenCabinet = { cabinetSettings++; onTab(Tab.Cabinet) }, updateReady = updateReady, topTick = moreTop)
+                    else -> MorePane(
+                        st, catalog, prefs, g, onPickGroup, onPickGroup2, onUpdates, onImported,
+                        onVersionClick = { versionBurst++ },
+                        onOpenCabinet = { cabinetSettings++; onTab(Tab.Cabinet) },
+                        updateReady = updateReady,
+                        topTick = moreTop,
+                    )
                 }
             }
             if (keepCabinet) {
@@ -565,54 +590,51 @@ internal fun HomeScaffold(
             }
             AnimatedVisibility(
                 visible = groupMenu,
-                enter = expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) + fadeIn(tween(140)),
-                exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
+                enter = fadeIn(tween(220)) + scaleIn(
+                    tween(220, easing = FastOutSlowInEasing),
+                    initialScale = 0.96f,
+                    transformOrigin = TransformOrigin(0f, 0f),
+                ),
+                exit = fadeOut(tween(150)) + scaleOut(
+                    tween(150, easing = FastOutSlowInEasing),
+                    targetScale = 0.98f,
+                    transformOrigin = TransformOrigin(0f, 0f),
+                ),
                 modifier = Modifier.align(Alignment.TopStart),
             ) {
-                Surface(
-                    shape = Ui.Card,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.widthIn(min = 200.dp, max = 260.dp).heightIn(max = 380.dp),
-                ) {
-                    Column(Modifier.verticalScroll(rememberScrollState()).padding(6.dp)) {
-                        Text(
-                            "Показать группу",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
-                        )
-                        groups.forEach { name ->
-                            val on = name == st.group
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(Ui.Inner)
-                                    .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                                    .clickable {
-                                        groupMenu = false
-                                        onOffset(0)
-                                        scope.launch {
-                                            prefs.setGroup(name)
-                                            ScheduleWidget.refresh(ctx)
+                // Include the elevation shadow in the animated layer from the first frame.
+                Box(Modifier.padding(10.dp)) {
+                    Surface(
+                        shape = Ui.Card,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.widthIn(min = 200.dp, max = 280.dp)
+                            .heightIn(max = 400.dp).snowCap(depth = 6.dp),
+                    ) {
+                        Column(Modifier.padding(8.dp)) {
+                            SchoolSelector(showNti) { showNti = it }
+                            val visibleGroups = groups.filter { Nti.owns(it) == showNti }
+                            if (visibleGroups.isEmpty()) Text("Нет доступных групп", Modifier.padding(12.dp))
+                            androidx.compose.runtime.key(showNti) {
+                                LazyColumn {
+                                    items(visibleGroups, key = { it }) { name ->
+                                        PickRow(Nti.label(name), selected = name == st.group) {
+                                            groupMenu = false
+                                            onOffset(0)
+                                            scope.launch {
+                                                prefs.setGroup(name)
+                                                ScheduleWidget.refresh(ctx)
+                                            }
                                         }
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    name,
-                                    color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (on) Icon(Icons.Outlined.Check, contentDescription = "Выбрана", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
                 }
+            }
+            if (tab == Tab.More && versionBurst > 0) {
+                VersionPaperBurst(versionBurst, Modifier.matchParentSize().zIndex(1f), onFinished = { versionBurst = 0 })
             }
         }
     }
@@ -660,7 +682,8 @@ private fun HomeTopBar(
             .fillMaxWidth()
             .background(scheme.background)
             .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
+            .padding(horizontal = Ui.ScreenGutter)
+            .padding(top = 10.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -670,13 +693,14 @@ private fun HomeTopBar(
                     Modifier
                         .weight(1f, fill = false)
                         .clip(Ui.Inner)
+                        .snowCap(inset = 8.dp, depth = 6.dp)
                         .background(scheme.surfaceContainerHigh)
                         .combinedClickable(onClick = onGroup, onLongClick = onGroup)
                         .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        st.group ?: "Группа",
+                        st.group?.let(Nti::label) ?: "Группа",
                         style = androidx.compose.ui.text.TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                         color = scheme.onSurface,
                         maxLines = 1,
@@ -698,11 +722,11 @@ private fun HomeTopBar(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(Icons.Outlined.SwapHoriz, contentDescription = "Переключить на группу", modifier = Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
-                        Text(second, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(Nti.label(second), style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
-            val stamp = catalog?.let { NtmtApi.formatUpdate(it.updateDt) }
+            val stamp = catalog?.let { NtmtApi.formatUpdate(it.updated(st.group)) }
             val status = when {
                 siteDown -> "site"
                 fetchFailed -> "net"
@@ -801,7 +825,9 @@ internal fun GroupPicker(
     onPick: (String?) -> Unit,
 ) {
     var q by remember { mutableStateOf("") }
-    val filtered = names.filter { it.contains(q, true) || it.replace("-", "").contains(q.replace("-", ""), true) }
+    var institute by remember(current) { mutableStateOf(Nti.owns(current)) }
+    val source = if (mono) names.filter { Nti.owns(it) == institute } else names
+    val filtered = source.filter { it.contains(q, true) || it.replace("-", "").contains(q.replace("-", ""), true) }
     val showNone = allowNone && (q.isBlank() || "не выбрано".contains(q.trim(), true))
     val scheme = MaterialTheme.colorScheme
     val canClose = current != null || allowNone || alwaysClose
@@ -820,7 +846,7 @@ internal fun GroupPicker(
                             names.isEmpty() -> "Список ещё не загружен"
                             q.isNotBlank() -> "Найдено: ${filtered.size}"
                             current != null -> "Сейчас: $current"
-                            else -> "Всего: ${names.size}"
+                            else -> "Всего: ${source.size}"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
@@ -828,6 +854,9 @@ internal fun GroupPicker(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (mono) Column(Modifier.padding(horizontal = 16.dp)) {
+                SchoolSelector(institute) { institute = it; q = "" }
             }
             androidx.compose.material3.TextField(
                 q, { q = it },
@@ -856,7 +885,7 @@ internal fun GroupPicker(
                 if (showNone) {
                     item(key = "\u0000none") { PickTile("Не выбрано", selected = current == null, modifier = Modifier.fillMaxWidth()) { onPick(null) } }
                 }
-                if (mono) {
+                if (mono && !institute) {
                     // Группы одной специальности стоят вместе: «ТО», «ИС» и так далее
                     val sections = filtered.groupBy { it.substringBefore('-').trim().ifEmpty { "Другие" } }
                     sections.forEach { (head, list) ->
@@ -880,14 +909,14 @@ internal fun GroupPicker(
                         BlockCard {
                             filtered.forEachIndexed { i, name ->
                                 if (i > 0) RowDivider()
-                                PickRow(name, selected = name == current) { onPick(name) }
+                                PickRow(Nti.label(name), selected = name == current) { onPick(name) }
                             }
                         }
                     }
                 }
                 if (filtered.isEmpty() && !showNone) {
                     item(key = "empty") {
-                        if (names.isEmpty()) StateBox("Список пуст", hint = "Расписание ещё не загружено. Проверьте интернет или получите расписание с другого телефона", emoji = "📡")
+                        if (source.isEmpty()) StateBox("Список пуст", hint = "Расписание ещё не загружено. Проверьте интернет или получите расписание с другого телефона", emoji = "📡")
                         else StateBox("Ничего не найдено", hint = "Проверьте запрос", emoji = "🔎")
                     }
                 }
@@ -942,12 +971,14 @@ private fun PickRow(name: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (selected) scheme.primaryContainer else Color.Transparent)
+            .heightIn(min = 48.dp)
+            .clip(Ui.Inner)
+            .background(if (selected) scheme.secondaryContainer else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val fg = if (selected) scheme.primaryContainer.readable(scheme.onPrimaryContainer) else scheme.onSurface
+        val fg = if (selected) scheme.secondaryContainer.readable(scheme.onSecondaryContainer) else scheme.onSurface
         Text(
             name,
             style = MaterialTheme.typography.bodyLarge,

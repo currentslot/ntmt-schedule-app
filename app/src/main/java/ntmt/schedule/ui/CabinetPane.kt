@@ -34,6 +34,11 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.SideEffect
@@ -652,7 +657,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
             SubHeader("Скачанные файлы", if (savedFiles.isEmpty()) null else filesCount(savedFiles.size)) { downloads = false }
             OutlinedButton(
                 onClick = { if (nfcReceive) pickReceive = true else receiveFile = Transfer.Qr },
-                modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY),
+                modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY).snowCap(depth = 5.dp),
                 shape = CabShape,
             ) {
                 Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -668,13 +673,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                 Box(Modifier.fillMaxWidth().clickable { openSaved(file) }) {
                     Row(Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         FileBadge(folder = false)
-                        Text(
-                            file.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                        )
+                        FileName(file.name, Modifier.weight(1f).padding(horizontal = 12.dp))
                         RowAction(Icons.Outlined.Upload, if (nfcSend) "Передать по QR или NFC" else "Передать через QR") {
                             scope.launch {
                                 val local = withContext(Dispatchers.IO) { Downloads.localCopy(ctx, file) }
@@ -775,7 +774,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                     downloads = true
                 },
                 enabled = !busy,
-                modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY),
+                modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY).snowCap(depth = 5.dp),
                 shape = CabShape,
             ) {
                 Icon(Icons.Outlined.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -791,7 +790,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                         },
                         // Пока файл скачивается, действия с папкой запрещены: сервер ответит только после загрузки
                         enabled = !busy && loadingUrl == null,
-                        modifier = Modifier.weight(1f).height(CAB_SECONDARY),
+                        modifier = Modifier.weight(1f).height(CAB_SECONDARY).snowCap(depth = 5.dp),
                         shape = CabShape,
                     ) {
                         Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -801,7 +800,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                     OutlinedButton(
                         onClick = { pick.launch(arrayOf("*/*")) },
                         enabled = !busy && loadingUrl == null,
-                        modifier = Modifier.weight(1f).height(CAB_SECONDARY),
+                        modifier = Modifier.weight(1f).height(CAB_SECONDARY).snowCap(depth = 5.dp),
                         shape = CabShape,
                     ) {
                         Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -829,13 +828,13 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                         Row(Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             FileBadge(folder = entry.folder)
                             Row(Modifier.weight(1f).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    entry.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
+                                val label = Modifier.weight(1f, fill = false)
+                                if (entry.folder) {
+                                    Text(entry.name, label, style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                } else {
+                                    FileName(entry.name, label)
+                                }
                                 if (loadingUrl == entry.url) {
                                     IconButton(onClick = { cancelDownload() }, modifier = Modifier.size(36.dp)) {
                                         Icon(Icons.Outlined.Close, contentDescription = "Остановить загрузку", modifier = Modifier.size(18.dp))
@@ -908,7 +907,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                     Button(
                         onClick = { loadFolder("Мои файлы", SHARE_ROOT, listOf(Crumb("Мои файлы", SHARE_ROOT))) },
                         enabled = !busy,
-                        modifier = Modifier.fillMaxWidth().height(CAB_PRIMARY),
+                        modifier = Modifier.fillMaxWidth().height(CAB_PRIMARY).snowCap(depth = 6.dp),
                         shape = CabShape,
                     ) {
                         Icon(Icons.Outlined.Folder, contentDescription = null)
@@ -920,7 +919,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                             reloadSaved()
                             downloads = true
                         },
-                        modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY),
+                        modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY).snowCap(depth = 5.dp),
                         shape = CabShape,
                     ) {
                         Icon(Icons.Outlined.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -939,7 +938,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                     crumbs = emptyList()
                     downloads = false
                 },
-                modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY),
+                modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY).snowCap(depth = 5.dp),
                 shape = CabShape,
             ) { Text("Выйти") }
             if (saved) {
@@ -973,7 +972,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                             }
                         },
                         enabled = !busy,
-                        modifier = Modifier.fillMaxWidth().height(CAB_PRIMARY),
+                        modifier = Modifier.fillMaxWidth().height(CAB_PRIMARY).snowCap(depth = 6.dp),
                         shape = CabShape,
                     ) { Text(if (busy) "Вход…" else "Быстрый вход") }
                     OutlinedButton(
@@ -981,7 +980,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                             reloadSaved()
                             downloads = true
                         },
-                        modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY),
+                        modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY).snowCap(depth = 5.dp),
                         shape = CabShape,
                     ) {
                         Icon(Icons.Outlined.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -999,7 +998,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
             OutlinedTextField(
                 value = login,
                 onValueChange = { login = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().loginSnow("Имя пользователя", login.isNotEmpty()),
                 label = { Text("Имя пользователя") },
                 singleLine = true,
                 shape = Ui.Inner,
@@ -1007,7 +1006,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().loginSnow("Пароль", password.isNotEmpty()),
                 label = { Text("Пароль") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
@@ -1024,7 +1023,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
             Button(
                 onClick = { signIn(login, password, rememberMe) },
                 enabled = !busy,
-                modifier = Modifier.fillMaxWidth().height(CAB_PRIMARY),
+                modifier = Modifier.fillMaxWidth().height(CAB_PRIMARY).snowCap(depth = 6.dp),
                 shape = CabShape,
             ) { Text(if (busy) "Вход…" else "Войти") }
             OutlinedButton(
@@ -1032,7 +1031,7 @@ fun CabinetPane(active: Boolean = true, home: Int = 0, toSettings: Int = 0, modi
                     reloadSaved()
                     downloads = true
                 },
-                modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY),
+                modifier = Modifier.fillMaxWidth().height(CAB_SECONDARY).snowCap(depth = 5.dp),
                 shape = CabShape,
             ) {
                 Icon(Icons.Outlined.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1251,7 +1250,7 @@ internal fun DownloadNotice(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().snowCap(depth = 5.dp),
         shape = Ui.Inner,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 8.dp,
@@ -1259,13 +1258,8 @@ internal fun DownloadNotice(
         Column {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(
-                    name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(start = 10.dp).weight(1f, fill = false),
-                )
+                FileName(name, Modifier.padding(start = 10.dp).weight(1f, fill = false),
+                    style = MaterialTheme.typography.bodyMedium)
                 IconButton(onClick = onCancel, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Outlined.Close, contentDescription = "Остановить загрузку", modifier = Modifier.size(18.dp))
                 }
@@ -1309,6 +1303,50 @@ private fun SubHeader(title: String, hint: String?, onBack: () -> Unit) {
     }
 }
 
+@Composable
+private fun Modifier.loginSnow(label: String, hasValue: Boolean): Modifier {
+    if (!LocalNewYear.current) return this
+    var focused by remember { mutableStateOf(false) }
+    val style = MaterialTheme.typography.bodySmall
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    // OutlinedTextField reserves half a small label line above the outline.
+    val top = with(density) { (style.lineHeight / 2).toDp() }
+    val start = if (focused || hasValue) {
+        with(density) { measurer.measure(label, style).size.width.toDp() + 24.dp }
+    } else 14.dp
+    return onFocusChanged { focused = it.isFocused }
+        .snowCap(inset = 14.dp, depth = 4.dp, top = top, startInset = start)
+}
+
+@Composable
+private fun FileName(
+    name: String,
+    modifier: Modifier,
+    style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge,
+) {
+    val scroll = rememberScrollState()
+    val speed = with(LocalDensity.current) { 32.dp.toPx() }
+    var visible by remember { mutableStateOf(false) }
+    val end = scroll.maxValue
+    LaunchedEffect(name, end, visible, speed) {
+        if (!visible || end == Int.MAX_VALUE || end == 0) return@LaunchedEffect
+        scroll.scrollTo(0)
+        val duration = (1000f * end / speed).toInt().coerceAtLeast(700)
+        while (true) {
+            delay(1400)
+            scroll.animateScrollTo(end, tween(duration, easing = LinearEasing))
+            delay(1400)
+            scroll.animateScrollTo(0, tween(duration, easing = LinearEasing))
+        }
+    }
+    Text(
+        name, style = style, maxLines = 1, softWrap = false,
+        modifier = modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
+            .horizontalScroll(scroll, enabled = false),
+    )
+}
+
 /** Значок строки: папка заметнее файла */
 @Composable
 private fun FileBadge(folder: Boolean) {
@@ -1330,7 +1368,7 @@ private fun FileBadge(folder: Boolean) {
 @Composable
 private fun ErrorBox(text: String) {
     val scheme = MaterialTheme.colorScheme
-    Surface(shape = Ui.Inner, color = scheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = Ui.Inner, color = scheme.errorContainer, modifier = Modifier.fillMaxWidth().snowCap(depth = 5.dp)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = scheme.onErrorContainer, modifier = Modifier.size(20.dp))
             Text(text, color = scheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)

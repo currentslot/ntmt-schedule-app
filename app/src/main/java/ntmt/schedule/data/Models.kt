@@ -13,9 +13,12 @@ data class Catalog(
     val isoWeek: Int,
     /** Хэш содержимого: сайт может поменять пары, не меняя дату обновления */
     val hash: String = "",
+    val ntiUpdate: String = "",
+    val ntiSemester: Int = 0,
 ) {
     /** Метка версии расписания: дата с сайта и хэш содержимого */
-    val stamp: String get() = "$updateDt#$hash"
+    val stamp: String get() = "$updateDt#$hash#$ntiUpdate#$ntiSemester"
+    fun updated(group: String?) = if (Nti.owns(group)) ntiUpdate else updateDt
 }
 
 typealias GroupWeeks = List<Map<String, Map<String, List<Lesson>>>>

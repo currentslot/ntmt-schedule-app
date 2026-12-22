@@ -31,8 +31,8 @@ android {
         applicationId = "ntmt.schedule"
         minSdk = 26
         targetSdk = 35
-        versionCode = 136
-        versionName = "3.0 Stable"
+        versionCode = 150
+        versionName = "3.1 Stable"
     }
     signingConfigs {
         if (hasReleaseSigning) {
@@ -104,6 +104,7 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
+    implementation("com.google.android.gms:play-services-base:18.0.1")
     // Firebase тянет старый Fragment 1.1; для запроса разрешений нужен 1.3+
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("com.google.zxing:core:3.5.3")

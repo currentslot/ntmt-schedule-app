@@ -6,6 +6,8 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.outlined.Bolt
@@ -89,7 +91,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -123,6 +124,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -177,7 +179,7 @@ import ntmt.schedule.data.Prefs
 import ntmt.schedule.data.ScheduleCache
 import ntmt.schedule.data.ru
 import ntmt.schedule.notify.Notify
-import ntmt.schedule.notify.Push
+import ntmt.schedule.data.ScheduleNotifyMode
 import ntmt.schedule.WidgetOpen
 import ntmt.schedule.update.AppUpdate
 import ntmt.schedule.update.UpdateAuto
@@ -208,6 +210,7 @@ internal fun MorePane(
     onChangeGroup2: () -> Unit,
     onOpenUpdates: () -> Unit,
     onImported: (Catalog, Map<String, GroupWeeks>) -> Unit,
+    onVersionClick: () -> Unit,
     onOpenCabinet: () -> Unit = {},
     updateReady: Boolean = false,
     topTick: Int = 0,
@@ -270,34 +273,30 @@ internal fun MorePane(
         SettingsBlock("Уведомления") {
             Line(
                 "Изменения расписания",
-                "Уведомление, когда на сайте поменялись пары вашей группы или дата обновления",
+                "Уведомления об изменениях в расписании вашей группы",
                 st.notify,
                 Icons.Outlined.Notifications,
-            ) { on ->
-                scope.launch {
-                    prefs.setNotify(on)
-                    Push.sync(ctx, on && st.push)
-                }
-            }
+            ) { on -> scope.launch { prefs.setNotify(on) } }
             Reveal(st.notify) {
-                Line(
-                    "Мгновенно через сервер",
-                    "Сервер проверяет сайт каждые 15–35 минут и сразу присылает пуш. Нужны сервисы Google",
-                    st.push,
-                    Icons.Outlined.Bolt,
-                ) { on ->
-                    scope.launch {
-                        prefs.setPush(on)
-                        Push.sync(ctx, on)
+                Column(Modifier.selectableGroup()) {
+                    fun choose(mode: ScheduleNotifyMode) {
+                        scope.launch { prefs.setScheduleNotifyMode(mode) }
                     }
+                    NotificationModeRow(
+                        if (ntmt.schedule.data.Nti.owns(group)) "Автоматически" else "Мгновенно через сервер",
+                        if (ntmt.schedule.data.Nti.owns(group)) "Для НТИ телефон проверяет расписание примерно раз в 30 минут. Энергосбережение может задержать проверку."
+                        else "Сервер присылает пуш. Если сервисы Google недоступны, телефон сам проверяет сайт примерно раз в 30 минут. Энергосбережение может задержать проверку.",
+                        st.scheduleNotifyMode == ScheduleNotifyMode.Server,
+                        Icons.Outlined.Bolt,
+                    ) { choose(ScheduleNotifyMode.Server) }
+                    NotificationModeRow(
+                        "Следить по активности",
+                        "Телефон проверяет сайт при обновлении виджета или сворачивании приложения, не чаще раза в 30 минут",
+                        st.scheduleNotifyMode == ScheduleNotifyMode.Activity,
+                        Icons.Outlined.Visibility,
+                    ) { choose(ScheduleNotifyMode.Activity) }
                 }
             }
-            Line(
-                "Следить по активности",
-                "Запасная проверка самим телефоном: раз в 30 минут, когда обновляется виджет или включается экран",
-                st.liveWatch,
-                Icons.Outlined.Visibility,
-            ) { scope.launch { prefs.setLiveWatch(it) } }
             Line(
                 "Напоминание о парах",
                 "Сколько пар сегодня, с какого времени и до какого",
@@ -358,13 +357,13 @@ internal fun MorePane(
                 options = themes.map { it.second },
                 selected = themes.indexOfFirst { it.first == st.theme },
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-            ) { i -> scope.launch { prefs.setTheme(themes[i].first); ScheduleWidget.refresh(ctx) } }
+            ) { i -> scope.launch { prefs.setTheme(themes[i].first); ScheduleWidget.refreshAppearance(ctx) } }
             Line(
                 "Адаптивная тема",
                 "Material You: цвета приложения и виджета как в системе",
                 st.materialYou,
                 Icons.Outlined.Palette,
-            ) { scope.launch { prefs.setMaterialYou(it); ScheduleWidget.refresh(ctx) } }
+            ) { scope.launch { prefs.setMaterialYou(it); ScheduleWidget.refreshAppearance(ctx) } }
             RowLabel(Icons.Outlined.Apps, "Значок приложения")
             Row(
                 Modifier.fillMaxWidth().padding(start = 66.dp, end = 16.dp, bottom = 4.dp),
@@ -479,11 +478,7 @@ internal fun MorePane(
         SettingsBlock("О приложении") {
             SettingsTap(
                 title = "Обновления",
-                hint = buildString {
-                    append("GitHub")
-                    append(" · ")
-                    append(if (st.updateChannel == "stable") "Stable" else "βeta")
-                },
+                hint = "GitHub · Stable",
                 trailing = { if (updateReady) AccentPill("Доступно") else chevron() },
                 icon = Icons.Outlined.SystemUpdate,
                 onClick = onOpenUpdates,
@@ -495,7 +490,7 @@ internal fun MorePane(
                     label = "notes",
                 )
                 SettingsTap(
-                    title = "Новое в версии 3.0",
+                    title = "Новое в версии 3.1",
                     hint = "Что изменилось в приложении",
                     trailing = {
                         Icon(
@@ -525,7 +520,20 @@ internal fun MorePane(
                 onQr = { githubQr = true },
             )
         }
-        VersionMark()
+        BlockCard(Modifier.padding(top = 12.dp)) {
+            Line(
+                title = "Новогоднее оформление вручную",
+                hint = "Для приложения и виджета. Автоматически с 25 декабря по 5 января.",
+                checked = st.newYearEarly,
+                on = { enabled ->
+                    scope.launch {
+                        prefs.setNewYearEarly(enabled)
+                        withContext(Dispatchers.IO) { ScheduleWidget.refresh(ctx) }
+                    }
+                },
+            )
+        }
+        VersionMark(onVersionClick)
     }
     if (pickShare) {
         TransferPickDialog("Поделиться расписанием", sending = true, onPick = { pickShare = false; shareCache = it }) { pickShare = false }
@@ -551,14 +559,12 @@ internal fun MorePane(
 }
 
 private const val WHATS_NEW =
-    "• Новый интерфейс всех вкладок: полоса недели и перелистывание дней пальцем на вкладке «Сегодня», дни карточками на вкладке «Неделя», настройки по разделам\n" +
-        "• Мгновенные уведомления об изменении расписания через сервер\n" +
-        "• Уведомление о новой версии приложения от сервера, проверка обновлений при каждом входе\n" +
-        "• В строке вверху видно, что нет сети или недоступен сам сайт расписания\n" +
-        "• Новый значок приложения и выбор: обычный, тёмный, тематический\n" +
-        "• Выбор группы плитками по специальностям\n" +
-        "• Повторное нажатие на вкладку возвращает в начало списка\n" +
-        "• В виджете название предмета переносится по правилам языка"
+    "• В меню группы и в настройках можно переключаться между НТИ и НТМТ. Для основной и второй группы можно выбрать разные учебные заведения.\n" +
+        "• Расписание НТИ доступно на вкладках «Сегодня», «Неделя», «Звонки» и в виджете. Во время сессии занятия привязаны к конкретным датам.\n" +
+        "• В разделе НТИ появился список «Расписание в файлах». Документы открываются через приложения для PDF и Excel. Ранее открытые файлы можно повторно открыть из кеша без сети.\n" +
+        "• Убрана лишняя перезагрузка виджета при выходе из приложения.\n" +
+        "• Обновлены меню групп, оформление карточек и переключателей.\n" +
+        "• Обновления приложения теперь выходят только по стабильному каналу."
 
 /** Карточка «Доступно обновление» */
 @Composable
@@ -566,7 +572,7 @@ internal fun UpdateBanner(modifier: Modifier = Modifier, title: String = "Дос
     val scheme = MaterialTheme.colorScheme
     val fg = scheme.primary.readable(scheme.onPrimary)
     Row(
-        modifier.fillMaxWidth().pressable(Ui.Card, onClick = onClick).background(scheme.primary).padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier.fillMaxWidth().snowCap().pressable(Ui.Card, onClick = onClick).background(scheme.primary).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -642,7 +648,7 @@ private fun GroupRow(label: String, value: String, hint: String?, onClick: () ->
 /** Значение справа в строке настройки: время, проценты */
 @Composable
 private fun ValueChip(text: String) {
-    Surface(shape = Ui.Inner, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    Surface(shape = Ui.Inner, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.snowCap(inset = 8.dp, depth = 4.dp)) {
         Text(
             text,
             style = Ui.Time.copy(fontSize = 16.sp, lineHeight = 21.sp),
@@ -675,7 +681,7 @@ internal fun SettingsBlock(title: String, content: @Composable ColumnScope.() ->
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(top = 20.dp, bottom = 8.dp, start = 16.dp),
     )
-    Surface(shape = Ui.Card, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = Ui.Card, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().snowCap(depth = 6.dp)) {
         // Без отступов сверху и снизу: волна нажатия у первой и последней строки доходит до края карточки
         Column(content = content)
     }
@@ -719,43 +725,29 @@ private const val GITHUB_PATH =
     "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
 
 @Composable
-private fun VersionMark() {
+private fun VersionMark(onClick: () -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
     Row(
-        Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 50.dp).clickable(
+            interactionSource = null,
+            indication = null,
+            role = Role.Button,
+            onClickLabel = "Запустить анимацию",
+        ) {
+            val effect = if (Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM
+            else android.view.HapticFeedbackConstants.KEYBOARD_TAP
+            view.performHapticFeedback(effect)
+            onClick()
+        }.padding(top = 16.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "Версия 3.0 Stable (136)",
+            "Версия ${ntmt.schedule.BuildConfig.VERSION_NAME} (${ntmt.schedule.BuildConfig.VERSION_CODE})",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        TelegramCalendar(Modifier.padding(start = 6.dp).size(22.dp))
     }
-}
-
-@Composable
-private fun TelegramCalendar(modifier: Modifier = Modifier) {
-    androidx.compose.ui.viewinterop.AndroidView(
-        modifier = modifier,
-        factory = { context ->
-            android.widget.ImageView(context).apply {
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                val drawable = if (android.os.Build.VERSION.SDK_INT >= 28) {
-                    val src = android.graphics.ImageDecoder.createSource(context.assets, "emoji/calendar.webp")
-                    android.graphics.ImageDecoder.decodeDrawable(src).also { drawn ->
-                        if (drawn is android.graphics.drawable.AnimatedImageDrawable) {
-                            drawn.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
-                            drawn.start()
-                        }
-                    }
-                } else {
-                    null
-                }
-                setImageDrawable(drawable)
-            }
-        },
-    )
 }
 
 private fun sendTestNotify(ctx: Context, group: String?) {
@@ -833,6 +825,13 @@ private fun SwitchLine(title: String, checked: Boolean, icon: ImageVector? = nul
 internal fun Line(title: String, hint: String, checked: Boolean, icon: ImageVector? = null, on: (Boolean) -> Unit) {
     SettingRow(icon, title, hint, Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = on)) {
         Switch(checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun NotificationModeRow(title: String, hint: String, selected: Boolean, icon: ImageVector, onClick: () -> Unit) {
+    SettingRow(icon, title, hint, Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)) {
+        RadioButton(selected = selected, onClick = null)
     }
 }
 

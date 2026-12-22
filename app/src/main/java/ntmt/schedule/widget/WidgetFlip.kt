@@ -6,26 +6,25 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import ntmt.schedule.data.PrefState
+import ntmt.schedule.data.GroupWeeks
 import ntmt.schedule.data.NtmtApi
-import ntmt.schedule.data.Prefs
-import ntmt.schedule.data.ScheduleCache
 import java.time.ZonedDateTime
 
 class WidgetFlip : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val app = context.applicationContext
-        ScheduleWidget.refresh(app)
-        arm(app)
+        ScheduleWidget.dispatch(this) {
+            ScheduleWidget.refresh(app)
+        }
     }
 
     companion object {
         private const val ACTION = "ntmt.schedule.widget.FLIP"
 
-        fun arm(context: Context) {
+        fun arm(context: Context, st: PrefState, weeks: GroupWeeks?) {
             val app = context.applicationContext
-            val at = runCatching { runBlocking { next(app) } }.getOrNull() ?: return
+            val at = next(st, weeks)
             val am = app.getSystemService(AlarmManager::class.java) ?: return
             val pi = PendingIntent.getBroadcast(
                 app,
@@ -45,13 +44,11 @@ class WidgetFlip : BroadcastReceiver() {
             }
         }
 
-        private suspend fun next(context: Context): Long {
+        private fun next(st: PrefState, weeks: GroupWeeks?): Long {
             val zone = NtmtApi.tz
             val now = ZonedDateTime.now(zone)
             val marks = mutableListOf(now.toLocalDate().plusDays(1).atStartOfDay(zone).plusSeconds(20))
-            val st = Prefs(context).state.first()
             val group = st.group
-            val weeks = group?.let { ScheduleCache.load(context)?.second?.get(it) }
             if (st.showTomorrow && group != null && weeks != null) {
                 val end = NtmtApi.dayEndMinute(group, weeks)
                 if (end != null) {

@@ -20,12 +20,10 @@
             android:layout_marginEnd="6dp"
             android:background="@drawable/widget_pill_light"
             android:includeFontPadding="false"
-            android:maxLines="1"
             android:paddingStart="6dp"
             android:paddingTop="1dp"
             android:paddingEnd="6dp"
             android:paddingBottom="1dp"
-            android:singleLine="true"
             android:textColor="@color/widget_fg"
             android:textSize="11sp" />
 
@@ -45,9 +43,7 @@
         android:id="@+id/pair_more"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:ellipsize="end"
         android:includeFontPadding="false"
-        android:maxLines="2"
         android:breakStrategy="high_quality"
         android:hyphenationFrequency="normal"
         android:textColor="#1C1B1F"

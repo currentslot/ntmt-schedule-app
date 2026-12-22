@@ -12,6 +12,35 @@
         android:scaleType="fitXY"
         android:src="@drawable/widget_plate" />
 
+    <FrameLayout
+        android:id="@+id/widget_new_year"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/widget_snow_cap"
+            android:layout_width="match_parent"
+            android:layout_height="8dp"
+            android:layout_gravity="top"
+            android:layout_marginStart="@dimen/widget_corner_radius"
+            android:layout_marginEnd="@dimen/widget_corner_radius"
+            android:contentDescription="@null"
+            android:scaleType="fitXY" />
+
+        <ImageView
+            android:id="@+id/widget_new_year_tree"
+            android:layout_width="72dp"
+            android:layout_height="66dp"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="10dp"
+            android:layout_marginBottom="6dp"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:src="@drawable/new_year_tree" />
+    </FrameLayout>
+
     <LinearLayout
         android:id="@+id/widget_body"
         android:layout_width="match_parent"
@@ -78,25 +107,35 @@
             android:maxLines="1"
             android:text="Сегодня"
             android:textColor="@color/widget_muted"
-            android:textSize="11sp" />
+            android:textSize="11sp"
+            android:visibility="gone" />
 
         <ListView
             android:id="@+id/widget_list"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:layout_weight="1"
             android:divider="@android:color/transparent"
             android:dividerHeight="0dp"
-            android:scrollbars="vertical" />
+            android:scrollbars="vertical"
+            android:visibility="gone" />
 
-        <TextView
+        <FrameLayout
             android:id="@+id/widget_empty"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingTop="6dp"
-            android:textColor="@color/widget_muted"
-            android:textSize="12sp"
-            android:visibility="gone" />
+            android:layout_height="wrap_content">
+
+            <TextView
+                android:id="@+id/widget_empty_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:paddingTop="4dp"
+                android:textColor="@color/widget_muted"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <include layout="@layout/widget_loading" />
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>

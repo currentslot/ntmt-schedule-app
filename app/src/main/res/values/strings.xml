@@ -1,6 +1,10 @@
 <resources>
     <string name="app_name">Расписание НТМТ</string>
     <string name="widget_name">Расписание НТМТ</string>
+    <string name="widget_loading">Загрузка</string>
     <string name="widget_desc">Пары на сегодня. Размер можно менять.</string>
     <string name="nfc_service">Передача расписания и файлов НТМТ</string>
+    <string name="widget_standard">Расписание НТМТ · 3×2</string>
+    <string name="widget_compact">Расписание НТМТ · 2×2</string>
+    <string name="widget_large">Расписание НТМТ · 4×3</string>
 </resources>

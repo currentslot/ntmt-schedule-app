@@ -135,39 +135,14 @@ fun UpdatesPane(st: PrefState, prefs: Prefs, onBack: () -> Unit) {
             ScreenHeader("Обновления", "Установлено $versionName", Modifier.weight(1f))
         }
 
-        SettingsBlock("Канал обновлений") {
-            Segmented(
-                options = listOf("Stable", "βeta"),
-                selected = if (st.updateChannel == "stable") 0 else 1,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            ) { i ->
-                val next = if (i == 0) "stable" else "beta"
-                scope.launch {
-                    prefs.setUpdateChannel(next)
-                    // Пуш о новой версии приходит по топику канала
-                    ntmt.schedule.notify.Push.syncUpdates(ctx, next, st.updateNotify)
-                }
-            }
-            Text(
-                if (st.updateChannel != "stable") {
-                    "Канал βeta имеет нестабильные пакеты с новыми функциями в раннем доступе. В случае если приложение перестало запускаться, откат можно сделать только перестановкой приложения."
-                } else {
-                    "Проверенные сборки. Новые функции появляются позже, чем в βeta."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-            )
-        }
-
         SettingsBlock("Проверка") {
-            Line("Уведомление об обновлении", "Сервер сообщает, когда на выбранном канале вышла новая сборка. Нужны сервисы Google", st.updateNotify, Icons.Outlined.Notifications) {
+            Line("Уведомление об обновлении", "Сервер сообщает, когда вышла новая стабильная версия. Нужны сервисы Google", st.updateNotify, Icons.Outlined.Notifications) {
                 scope.launch {
                     prefs.setUpdateNotify(it)
                     ntmt.schedule.notify.Push.syncUpdates(ctx, st.updateChannel, it)
                 }
             }
-            Line("Проверять при входе", "При каждом входе в приложение: GitHub, выпуски выбранного канала", st.updateAuto, Icons.Outlined.Autorenew) {
+            Line("Проверять при входе", "Проверять стабильные выпуски на GitHub при запуске приложения", st.updateAuto, Icons.Outlined.Autorenew) {
                 scope.launch { prefs.setUpdateAuto(it) }
             }
         }
@@ -298,7 +273,7 @@ private fun ReleaseCard(
             Text("Доступно обновление", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
             Text(release.versionName, style = Ui.CardTitle)
             if (release.size > 0) {
-                Text("${"%.1f".format(release.size / 1048576f)} МБ · канал ${if (release.channel == "stable") "Stable" else "βeta"}", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                Text("${"%.1f".format(release.size / 1048576f)} МБ · Stable", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
         }
     }

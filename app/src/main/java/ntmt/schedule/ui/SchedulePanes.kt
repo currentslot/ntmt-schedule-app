@@ -4,6 +4,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.animateColorAsState
@@ -12,8 +17,8 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -92,11 +97,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
 import ntmt.schedule.data.Catalog
 import ntmt.schedule.data.FilterCache
 import ntmt.schedule.data.GroupWeeks
 import ntmt.schedule.data.Lesson
+import ntmt.schedule.data.Nti
 import ntmt.schedule.data.NtmtApi
 import ntmt.schedule.data.ru
 import ntmt.schedule.widget.ScheduleWidget
@@ -115,6 +122,7 @@ private val SHORT_DAYS = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", 
 /** Страница «сегодня» в ленте дней: слева и справа от неё по [DAY_PAGES] / 2 дней */
 private const val DAY_PAGES = 20_000
 private const val DAY_BASE = DAY_PAGES / 2
+private const val DAY_SWIPE_THRESHOLD = 0.65f
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -157,46 +165,35 @@ internal fun TodayPane(
             flipped = true
         }
     }
-    val date = today.plusDays(offset.toLong())
-    val auto = offset > 0 && weeks != null && offset == autoTarget
+    val requestedPage = (DAY_BASE + offset).coerceIn(0, DAY_PAGES - 1)
+    val pager = rememberPagerState(initialPage = requestedPage) { DAY_PAGES }
+    val visibleOffset = pager.settledPage - DAY_BASE
+    val date = today.plusDays(visibleOffset.toLong())
+    val auto = visibleOffset > 0 && visibleOffset == autoTarget
     val shownSlots = weeks?.let { NtmtApi.slotsFor(it, date) }.orEmpty()
     val shownKeys = NtmtApi.ordered(shownSlots).map { it.first }
 
-    // Дни листаются лентой страниц: страница идёт за пальцем и сама доводится до места
-    val pager = rememberPagerState(initialPage = DAY_BASE + offset) { DAY_PAGES }
-    val wanted by rememberUpdatedState(offset)
+    val wanted by rememberUpdatedState(requestedPage)
     val report by rememberUpdatedState(setOffset)
-    // Пока страницу ведёт палец (и пока она после него доезжает), лента страниц сама себе хозяин:
-    // программная прокрутка в это время не запускается, иначе она спорила бы с пальцем и день дёргался
-    val byFinger = remember { booleanArrayOf(false) }
-    LaunchedEffect(offset) {
-        if (byFinger[0]) return@LaunchedEffect
-        val page = DAY_BASE + offset
-        if (pager.currentPage != page || pager.isScrollInProgress) {
-            // Далёкий день и автоматический переход на завтра открываются сразу, соседний день — с прокруткой
-            if (pendingFlip || kotlin.math.abs(pager.currentPage - page) > 3) pager.scrollToPage(page)
-            else pager.animateScrollToPage(page, animationSpec = tween(280, easing = FastOutSlowInEasing))
+    LaunchedEffect(requestedPage) {
+        if (pager.settledPage == requestedPage && pager.currentPageOffsetFraction == 0f) return@LaunchedEffect
+        if (pendingFlip || kotlin.math.abs(pager.currentPage - requestedPage) > 3) {
+            pager.scrollToPage(requestedPage)
+        } else {
+            pager.animateScrollToPage(requestedPage, animationSpec = tween(280, easing = FastOutSlowInEasing))
         }
     }
+    // Предварительная цель может меняться во время свайпа. Фиксируем день после остановки страницы.
     LaunchedEffect(pager) {
-        pager.interactionSource.interactions.collect { if (it is DragInteraction.Start) byFinger[0] = true }
-    }
-    // При свайпе день на ленте дат меняется сразу, как только страница пошла к соседней,
-    // а когда прокрутка остановилась, наружу уходит день, на котором она встала
-    LaunchedEffect(pager) {
-        snapshotFlow { Triple(pager.isScrollInProgress, pager.targetPage, pager.currentPage) }.collect { (moving, target, current) ->
-            if (!byFinger[0]) return@collect
-            val day = (if (moving) target else current) - DAY_BASE
-            if (day != wanted) report(day)
-            if (!moving) byFinger[0] = false
+        snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+            if (page != wanted) report(page - DAY_BASE)
         }
     }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
-            title = if (offset == 0) "Сегодня" else date.dayOfWeek.ru(),
-            subtitle = if (offset == 0) "${date.dayOfWeek.ru()}, ${date.format(DAY_MONTH)}" else date.format(DAY_MONTH),
-            modifier = Modifier.padding(bottom = 0.dp),
+            title = if (visibleOffset == 0) "Сегодня" else date.dayOfWeek.ru(),
+            subtitle = if (visibleOffset == 0) "${date.dayOfWeek.ru()}, ${date.format(DAY_MONTH)}" else date.format(DAY_MONTH),
         )
         // Стрелки стоят по бокам ленты дат: листают по одному дню, лента выбирает день недели
         Row(
@@ -204,7 +201,9 @@ internal fun TodayPane(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            StripArrow(Icons.Outlined.ChevronLeft, "Предыдущий день") { setOffset(offset - 1) }
+            StripArrow(Icons.Outlined.ChevronLeft, "Предыдущий день") {
+                if (requestedPage > 0) setOffset(requestedPage - DAY_BASE - 1)
+            }
             WeekStrip(
                 selected = date,
                 today = today,
@@ -212,7 +211,9 @@ internal fun TodayPane(
                 onPick = { d -> setOffset(ChronoUnit.DAYS.between(today, d).toInt()) },
                 modifier = Modifier.weight(1f),
             )
-            StripArrow(Icons.Outlined.ChevronRight, "Следующий день") { setOffset(offset + 1) }
+            StripArrow(Icons.Outlined.ChevronRight, "Следующий день") {
+                if (requestedPage < DAY_PAGES - 1) setOffset(requestedPage - DAY_BASE + 1)
+            }
         }
         // Метки в одну строку постоянной высоты: когда при перелистывании меток становится больше или меньше,
         // список пар под ними не сдвигается. Если метки не помещаются, строка прокручивается вбок
@@ -222,9 +223,11 @@ internal fun TodayPane(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (auto) AccentPill(if (NtmtApi.nextWeek(date)) "Следующая неделя" else "Завтра")
-            Pill(if (NtmtApi.isNumerator(date)) "Числитель" else "Знаменатель")
+            if (Nti.owns(group) && weeks?.firstOrNull()?.keys?.any { it.firstOrNull()?.isDigit() == true } == true)
+                Pill("По датам")
+            else Pill(if (NtmtApi.isNumerator(date)) "Числитель" else "Знаменатель")
             daySummary(group, shownKeys)?.let { Pill(it, container = MaterialTheme.colorScheme.surfaceContainerHigh, content = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (offset != 0) {
+            if (visibleOffset != 0) {
                 Pill(
                     "К сегодня",
                     modifier = Modifier.clip(CircleShape).clickable { setOffset(0) },
@@ -234,30 +237,60 @@ internal fun TodayPane(
                 )
             }
         }
-        HorizontalPager(
-            state = pager,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            pageSpacing = 16.dp,
-            // Соседние дни готовятся заранее: свайп не запинается на первом кадре
-            beyondViewportPageCount = 1,
-            verticalAlignment = Alignment.Top,
-            key = { it },
-        ) { page ->
-            val dayOffset = page - DAY_BASE
-            val day = today.plusDays(dayOffset.toLong())
-            val slots = weeks?.let { NtmtApi.slotsFor(it, day) }.orEmpty()
-            val items = NtmtApi.ordered(slots)
-            val marks = if (dayOffset == 0 && tick >= 0) NtmtApi.pairMarks(group, items.map { it.first }) else emptyMap()
-            val scroll = rememberScrollState()
-            LaunchedEffect(topTick) { if (topTick > 0) scroll.animateScrollTo(0, tween(320, easing = FastOutSlowInEasing)) }
-            // Страница всегда во всю высоту и прокручивается: свайп работает и на пустом дне
-            Column(Modifier.fillMaxSize().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (items.isEmpty()) {
-                    EmptyPairs(today = dayOffset == 0, big = true)
-                } else {
-                    items.forEach { (key, lessons) -> LessonCard(group, key, lessons, marks[key]) }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (LocalNewYear.current) {
+                Box(Modifier.matchParentSize().padding(start = 6.dp, bottom = 10.dp)) {
+                    NewYearTree(Modifier.align(Alignment.BottomStart).size(132.dp))
                 }
-                Spacer(Modifier.height(16.dp))
+            }
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.fillMaxSize(),
+                flingBehavior = PagerDefaults.flingBehavior(
+                    state = pager,
+                    snapPositionalThreshold = DAY_SWIPE_THRESHOLD,
+                    snapAnimationSpec = tween(220, easing = FastOutSlowInEasing),
+                ),
+                pageSpacing = 16.dp,
+                // Соседние дни готовятся заранее: свайп не запинается на первом кадре
+                beyondViewportPageCount = 1,
+                verticalAlignment = Alignment.Top,
+                key = { it },
+            ) { page ->
+                val dayOffset = page - DAY_BASE
+                val day = today.plusDays(dayOffset.toLong())
+                val slots = weeks?.let { NtmtApi.slotsFor(it, day) }.orEmpty()
+                val items = NtmtApi.ordered(slots)
+                val marks = if (dayOffset == 0 && tick >= 0) NtmtApi.pairMarks(group, items.map { it.first }) else emptyMap()
+                val scroll = rememberScrollState()
+                LaunchedEffect(topTick) { if (topTick > 0) scroll.animateScrollTo(0, tween(320, easing = FastOutSlowInEasing)) }
+                // Страница всегда во всю высоту и прокручивается: свайп работает и на пустом дне
+                val gap = 10.dp
+                val bottomSpace = 16.dp
+                val background = MaterialTheme.colorScheme.background
+                val fade = if (LocalNewYear.current) {
+                    // Measure the content, excluding the trailing spacer. The gradient scrolls with the last card.
+                    Modifier.wrapContentHeight(Alignment.Top).drawWithCache {
+                        val edge = size.height - (gap + bottomSpace).toPx()
+                        val veil = Brush.verticalGradient(
+                            colors = listOf(background.copy(alpha = 0.78f), background.copy(alpha = 0f)),
+                            startY = edge,
+                            endY = edge + 32.dp.toPx(),
+                        )
+                        onDrawBehind { drawRect(veil, size = size.copy(height = edge + 32.dp.toPx())) }
+                    }
+                } else Modifier
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(scroll).then(fade),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    if (items.isEmpty()) {
+                        EmptyPairs(today = dayOffset == 0, big = true)
+                    } else {
+                        items.forEach { (key, lessons) -> LessonCard(group, key, lessons, marks[key]) }
+                    }
+                    Spacer(Modifier.height(bottomSpace))
+                }
             }
         }
     }
@@ -297,7 +330,7 @@ private fun WeekStrip(selected: LocalDate, today: LocalDate, busy: (LocalDate) -
     val monday = selected.with(DayOfWeek.MONDAY)
     val onAccent = scheme.primary.readable(scheme.onPrimary)
     Row(
-        modifier.clip(Ui.Card).background(scheme.surfaceContainer).padding(4.dp),
+        modifier.clip(Ui.Card).snowCap(depth = 5.dp).background(scheme.surfaceContainer).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         for (i in 0..6) {
@@ -353,6 +386,10 @@ internal fun WeekPane(
     filter: WeekFilter,
     topTick: Int = 0,
 ) {
+    if (group != null && Nti.owns(group)) {
+        NtiWeek(group, weeks.orEmpty(), catalog.ntiSemester, highlightWeekToday, topTick)
+        return
+    }
     DisposableEffect(Unit) {
         onDispose {
             filter.mode = 1
@@ -564,7 +601,7 @@ internal fun WeekPane(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(title, style = Ui.CardTitle)
-                        if (isToday) AccentPill("сегодня")
+                        AccentPill("сегодня", if (isToday) Modifier else Modifier.alpha(0f).clearAndSetSemantics {})
                         Spacer(Modifier.weight(1f))
                         if (ordered.isNotEmpty()) {
                             Text(pairCount(ordered.size), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
@@ -657,6 +694,41 @@ internal fun WeekPane(
     }
 }
 
+@Composable
+private fun NtiWeek(group: String, weeks: GroupWeeks, semester: Int, highlight: Boolean, topTick: Int) {
+    val today = NtmtApi.today()
+    var shift by remember(group, topTick) { mutableIntStateOf(0) }
+    val monday = today.with(DayOfWeek.MONDAY).plusWeeks(shift.toLong())
+    val dates = (0L..6L).map { monday.plusDays(it) }
+    val days = dates.map { day -> day to NtmtApi.ordered(NtmtApi.slotsFor(weeks, day)) }.filter { it.second.isNotEmpty() }
+    val list = rememberLazyListState()
+    LaunchedEffect(monday, group, topTick) { list.scrollToItem(0) }
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Неделя", NtmtApi.SEMESTERS[semester] ?: "Расписание НТИ")
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+            StripArrow(Icons.Outlined.ChevronLeft, "Предыдущая неделя") { shift-- }
+            Box(Modifier.weight(1f).clickable { shift = 0 }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                Text("${monday.format(DAY_MONTH)} – ${dates.last().format(DAY_MONTH)}", style = MaterialTheme.typography.titleMedium)
+            }
+            StripArrow(Icons.Outlined.ChevronRight, "Следующая неделя") { shift++ }
+        }
+        LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (days.isEmpty()) item { StateBox("На этой неделе пар нет", hint = "Проверьте соседние недели или файлы НТИ в меню группы") }
+            items(days) { (day, rows) ->
+                val marks = if (day == today) NtmtApi.pairMarks(group, rows.map { it.first }) else emptyMap()
+                BlockCard(highlighted = highlight && day == today) {
+                    Text("${day.dayOfWeek.ru()}, ${day.format(DAY_MONTH)}", style = Ui.CardTitle,
+                        modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp))
+                    rows.forEachIndexed { index, (key, lessons) ->
+                        if (index > 0) RowDivider()
+                        LessonRow(group, key, lessons, marks[key])
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun pairCount(n: Int): String = when {
     n % 100 in 11..14 -> "$n пар"
     n % 10 == 1 -> "$n пара"
@@ -666,6 +738,15 @@ private fun pairCount(n: Int): String = when {
 
 @Composable
 internal fun BellsPane(group: String?, highlightCourse: Boolean, topTick: Int = 0) {
+    if (Nti.owns(group)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ScreenHeader("Звонки", "НТИ · Время занятий")
+            BellCard("Очная форма", Nti.bells, false, emptyMap())
+            BellCard("Очно-заочная · Пн–Пт", Nti.evening, false, emptyMap())
+            BellCard("Очно-заочная · Сб", Nti.bells.filterKeys { it <= 4 }, false, emptyMap())
+        }
+        return
+    }
     val odd = group?.let { NtmtApi.courseOdd(it) } ?: true
     val first = Triple("1 и 3 курс", NtmtApi.BELLS_ODD, odd)
     val second = Triple("2 и 4 курс", NtmtApi.BELLS_EVEN, !odd)
@@ -768,11 +849,12 @@ internal fun EmptyPairs(today: Boolean, big: Boolean) {
 }
 
 private fun pairNumber(key: String): String {
-    val n = NtmtApi.PAIRS.indexOf(key) + 1
-    return if (n > 0) "$n" else key.take(2)
+    val n = NtmtApi.PAIRS.indexOf(key.substringBefore("-").trim()) + 1
+    return if (n > 0) "$n" else if (key.firstOrNull()?.isDigit() == true) "◷" else key.take(2)
 }
 
 private fun timeText(group: String, key: String, lessons: List<Lesson>): String {
+    if (Nti.owns(group)) return Nti.time(key)
     val timeGroup = lessons.firstNotNullOfOrNull { presentField(it.g) } ?: group
     return NtmtApi.pairRanges(timeGroup, key).joinToString("  ·  ") { (from, to) -> "$from – $to" }
 }
@@ -782,15 +864,25 @@ private fun timeText(group: String, key: String, lessons: List<Lesson>): String 
 private fun LessonCard(group: String, key: String, lessons: List<Lesson>, mark: String?, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val now = mark == "now"
+    val background by animateColorAsState(
+        if (now) scheme.primaryContainer.copy(alpha = 0.45f).compositeOver(scheme.surface) else scheme.surfaceContainer,
+        Ui.Tint,
+        label = "lesson-background",
+    )
+    val border by animateColorAsState(
+        when (mark) {
+            "now" -> scheme.primary
+            "next" -> scheme.outline
+            else -> Color.Transparent
+        },
+        Ui.Tint,
+        label = "lesson-border",
+    )
     Surface(
         shape = Ui.Card,
-        color = if (now) scheme.primaryContainer.copy(alpha = 0.45f).compositeOver(scheme.surface) else scheme.surfaceContainer,
-        border = when (mark) {
-            "now" -> BorderStroke(2.dp, scheme.primary)
-            "next" -> BorderStroke(1.5.dp, scheme.outline)
-            else -> null
-        },
-        modifier = modifier.fillMaxWidth(),
+        color = background,
+        border = BorderStroke(2.dp, border),
+        modifier = modifier.fillMaxWidth().snowCap(),
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
             NumberDot(pairNumber(key), size = 42.dp, strong = now)
@@ -802,10 +894,7 @@ private fun LessonCard(group: String, key: String, lessons: List<Lesson>, mark: 
                         color = if (now) scheme.primary else scheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    when (mark) {
-                        "now" -> AccentPill("сейчас")
-                        "next" -> Pill("следующая")
-                    }
+                    PairMark(mark)
                 }
                 lessons.forEachIndexed { i, l ->
                     Spacer(Modifier.height(if (i == 0) 4.dp else 10.dp))
@@ -825,17 +914,28 @@ private fun LessonRow(group: String, key: String, lessons: List<Lesson>, mark: S
         NumberDot(pairNumber(key), size = 30.dp, strong = now)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(timeText(group, key, lessons), style = Ui.Time.copy(fontSize = 13.sp), color = if (now) scheme.primary else scheme.onSurfaceVariant)
-                when (mark) {
-                    "now" -> AccentPill("сейчас")
-                    "next" -> Pill("следующая")
-                }
+                Text(
+                    timeText(group, key, lessons),
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = Ui.Time.copy(fontSize = 13.sp),
+                    color = if (now) scheme.primary else scheme.onSurfaceVariant,
+                )
+                PairMark(mark)
             }
             lessons.forEachIndexed { i, l ->
                 Spacer(Modifier.height(if (i == 0) 2.dp else 8.dp))
                 LessonText(l, maxLines = 3)
             }
         }
+    }
+}
+
+@Composable
+private fun PairMark(mark: String?) {
+    // У строки одна высота и одна доступная ширина времени для всех отметок.
+    Box(contentAlignment = Alignment.CenterEnd) {
+        Pill("следующая", if (mark == "next") Modifier else Modifier.alpha(0f).clearAndSetSemantics {})
+        if (mark == "now") AccentPill("сейчас")
     }
 }
 

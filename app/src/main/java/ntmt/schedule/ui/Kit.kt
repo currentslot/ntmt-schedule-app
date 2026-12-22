@@ -38,10 +38,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -67,6 +70,8 @@ import androidx.compose.ui.unit.sp
  * Здесь только внешний вид, без данных и логики.
  */
 internal object Ui {
+    val ScreenGutter = 16.dp
+
     /** Карточка-блок: день, пара, раздел настроек */
     val Card = RoundedCornerShape(20.dp)
 
@@ -173,6 +178,7 @@ internal fun TonalIcon(
     val tint by animateColorAsState(if (active) scheme.primary.readable(scheme.onPrimary) else scheme.onSurface, Ui.Tint, label = "tonal-fg")
     Box(
         modifier
+            .minimumInteractiveComponentSize()
             .size(size)
             .pressable(CircleShape, onClick = onClick)
             .background(back),
@@ -229,6 +235,7 @@ internal fun Segmented(
         modifier
             .fillMaxWidth()
             .clip(CircleShape)
+            .snowCap(depth = 4.dp)
             .background(scheme.surfaceContainerHigh)
             .padding(4.dp),
     ) {
@@ -242,7 +249,7 @@ internal fun Segmented(
             )
             Box(Modifier.offset(x = x).width(cell).height(40.dp).clip(CircleShape).background(scheme.primary))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             options.forEachIndexed { i, label ->
                 val on = i == selected
                 val fg by animateColorAsState(if (on) onAccent else scheme.onSurfaceVariant, Ui.Tint, label = "segment-fg")
@@ -251,7 +258,7 @@ internal fun Segmented(
                         .weight(1f)
                         .height(40.dp)
                         .clip(CircleShape)
-                        .clickable { onSelect(i) }
+                        .selectable(selected = on, role = androidx.compose.ui.semantics.Role.RadioButton) { onSelect(i) }
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -316,7 +323,7 @@ internal fun BlockCard(
         color = color,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = if (highlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().snowCap(),
     ) {
         Column(content = content)
     }
@@ -392,8 +399,11 @@ internal fun Choice(text: String, selected: Boolean, modifier: Modifier = Modifi
     val fg by animateColorAsState(if (selected) scheme.primary.readable(scheme.onPrimary) else scheme.onSurfaceVariant, Ui.Tint, label = "choice-fg")
     Box(
         modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 36.dp)
-            .pressable(CircleShape, onClick = onClick)
+            .snowCap(depth = 4.dp)
+            .clip(CircleShape)
+            .selectable(selected = selected, onClick = onClick, role = androidx.compose.ui.semantics.Role.RadioButton)
             .background(back)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
@@ -408,7 +418,7 @@ internal fun TextAction(text: String, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
-            .heightIn(min = 34.dp)
+            .heightIn(min = 48.dp)
             .pressable(CircleShape, onClick = onClick)
             .background(scheme.surfaceContainerHigh)
             .padding(horizontal = 12.dp),

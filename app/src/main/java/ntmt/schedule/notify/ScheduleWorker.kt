@@ -3,26 +3,52 @@ package ntmt.schedule.notify
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import ntmt.schedule.data.NtmtApi
 import ntmt.schedule.data.PrefState
 import ntmt.schedule.data.Prefs
 import ntmt.schedule.data.ScheduleCache
+import ntmt.schedule.data.ScheduleNotifyMode
 import java.time.LocalTime
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class ScheduleWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val prefs = Prefs(applicationContext)
         val st = prefs.state.first()
         return try {
+            morningLock.withLock { timed(prefs, prefs.state.first()) }
             when (inputData.getString("reason")) {
-                "widget" -> widgetTick(prefs, st)
-                // Пуш с сервера не успел обработаться сразу: проверяем, как только будет сеть
-                "push" -> if (st.notify && st.push && !pullSchedule(prefs, st, allowNotify = true)) return Result.retry()
-                else -> timed(prefs, st)
+                "morning" -> {
+                    val time = if (st.morning && st.group != null) st.morningTime else null
+                    runCatching { WatchReceiver.arm(applicationContext, time) }
+                    return Result.success()
+                }
+                "widget" -> {
+                    // A successful changed pull already updates the widget in ScheduleCheck.
+                    widgetTick(prefs, st)
+                    return Result.success()
+                }
+                // Пуш с сервера запускает проверку при доступной сети.
+                "push", "backup" -> if (st.group != null && st.watchesSchedule(ScheduleNotifyMode.Server)) {
+                    if (!ScheduleCheck.pull(applicationContext, prefs, ScheduleNotifyMode.Server)) return Result.retry()
+                    prefs.setLastLiveCheck(System.currentTimeMillis())
+                    return Result.success()
+                }
+                else -> if (st.group != null && st.watchesSchedule(ScheduleNotifyMode.Server)) {
+                    val ready = !ntmt.schedule.data.Nti.owns(st.group) && Push.ready(applicationContext)
+                    if (CheckTiming.due(System.currentTimeMillis(), st.lastLiveCheck, ready)) {
+                        if (!ready && !ntmt.schedule.data.Nti.owns(st.group) && Push.available(applicationContext)) Push.syncSchedule(true)
+                        ChangeWatch.backupCheck(applicationContext)
+                    }
+                }
             }
             ntmt.schedule.widget.ScheduleWidget.refresh(applicationContext)
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             Result.retry()
         }
@@ -30,8 +56,8 @@ class ScheduleWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
 
     private suspend fun widgetTick(prefs: Prefs, st: PrefState) {
         val now = System.currentTimeMillis()
-        if (st.liveWatch && now - st.lastLiveCheck >= ChangeWatch.GAP_MS) {
-            if (pullSchedule(prefs, st, allowNotify = st.notify)) {
+        if (st.watchesSchedule(ScheduleNotifyMode.Activity) && now - st.lastLiveCheck >= ChangeWatch.GAP_MS) {
+            if (ScheduleCheck.pull(applicationContext, prefs, ScheduleNotifyMode.Activity)) {
                 prefs.setLastLiveCheck(System.currentTimeMillis())
             }
         }
@@ -41,10 +67,7 @@ class ScheduleWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         val group = st.group ?: return
         val now = LocalTime.now(NtmtApi.tz)
         val today = NtmtApi.today().toString()
-        // Воркер просыпается раз в 15 минут и позже в режиме Doze, поэтому окно берётся с запасом
-        val needMorning = st.morning && inWindow(now, st.morningTime, CATCH_UP_MINUTES) && st.lastMorning != today
-        // Автообновление расписания в выбранное время убрано в 3.0: расписание подтягивают пуш сервера,
-        // «Следить по активности» и сам вход в приложение
+        val needMorning = st.morning && CheckTiming.morning(now, st.morningTime) && st.lastMorning != today
         if (!needMorning) return
         val cached = ScheduleCache.load(applicationContext)
         val map = cached?.second
@@ -52,34 +75,18 @@ class ScheduleWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         val weeks = map[group] ?: return
         val text = NtmtApi.daySummary(group, weeks)
         if (text != null) {
-            Notify.show(
+            if (!Notify.show(
                 applicationContext,
                 2,
                 Notify.CH_MORNING,
                 "Пары · $group",
                 text,
-            )
+            )) return
         }
         prefs.setLastMorning(today)
     }
 
-    private suspend fun pullSchedule(prefs: Prefs, st: PrefState, allowNotify: Boolean): Boolean =
-        ScheduleCheck.pull(applicationContext, prefs, st, allowNotify)
-
     private companion object {
-        const val CATCH_UP_MINUTES = 120L
-    }
-
-    private fun inWindow(now: LocalTime, raw: String, minutes: Long = 20): Boolean {
-        val parts = raw.split(":")
-        val hh = parts.getOrNull(0)?.filter { it.isDigit() }?.toIntOrNull() ?: return false
-        val mm = parts.getOrNull(1)?.filter { it.isDigit() }?.toIntOrNull() ?: 0
-        val start = LocalTime.of(hh.coerceIn(0, 23), mm.coerceIn(0, 59))
-        val end = start.plusMinutes(minutes)
-        return if (!end.isBefore(start) && end != start) {
-            !now.isBefore(start) && now.isBefore(end)
-        } else {
-            !now.isBefore(start) || now.isBefore(end)
-        }
+        val morningLock = Mutex()
     }
 }

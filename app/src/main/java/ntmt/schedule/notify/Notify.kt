@@ -40,7 +40,10 @@ object Notify {
         )
     }
 
-    fun show(ctx: Context, id: Int, channel: String, title: String, body: String) {
+    fun show(ctx: Context, id: Int, channel: String, title: String, body: String): Boolean {
+        val nm = manager(ctx)
+        if (!canPost(ctx) || !nm.areNotificationsEnabled() ||
+            nm.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val open = PendingIntent.getActivity(
             ctx,
             0,
@@ -55,7 +58,8 @@ object Notify {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(id, n)
+        nm.notify(id, n)
+        return true
     }
 
     fun showUpdate(ctx: Context, title: String, body: String) {

@@ -33,7 +33,7 @@ data class UpdateCheck(
 object AppUpdate {
     /**
      * Репозиторий GitHub в виде owner/name, откуда берутся релизы.
-     * Если строку очистить, приложение не обращается к GitHub. Релиз публикуется с ветки stable или beta.
+     * Если строку очистить, приложение не обращается к GitHub. Используются только стабильные релизы.
      * Имя файла: NTMT-название-versionCode.apk
      */
     const val GITHUB_REPO = "currentslot/ntmt-schedule-app"
@@ -116,7 +116,7 @@ object AppUpdate {
     private fun checkGithub(channel: String, versionCode: Int): UpdateCheck {
         val repo = GITHUB_REPO.trim().trim('/')
         if (!repo.contains("/")) return UpdateCheck(null, false, ERR_GITHUB_EMPTY)
-        val safe = if (channel == "stable") "stable" else "beta"
+        val safe = "stable"
         val conn = open("https://api.github.com/repos/$repo/releases?per_page=30").apply {
             setRequestProperty("Accept", "application/vnd.github+json")
         }
@@ -130,7 +130,7 @@ object AppUpdate {
             for (i in 0 until arr.length()) {
                 val rel = arr.getJSONObject(i)
                 if (rel.optBoolean("draft")) continue
-                if (isBetaRelease(rel) != (safe == "beta")) continue
+                if (isBetaRelease(rel)) continue
                 val asset = newestApk(rel) ?: continue
                 val parsed = parseCode(asset.optString("name"), rel.optString("name") + " " + rel.optString("tag_name"), rel.optString("body"))
                 if (parsed <= 0) continue

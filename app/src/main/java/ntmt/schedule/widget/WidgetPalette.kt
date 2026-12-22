@@ -63,11 +63,11 @@ data class WidgetPalette(
             }
         }
 
-        fun night(context: Context, theme: String, config: Configuration? = null): Boolean = when (theme) {
+        fun night(context: Context, theme: String): Boolean = when (theme) {
             "dark" -> true
             "light" -> false
             else -> {
-                val ui = (config ?: context.resources.configuration).uiMode and Configuration.UI_MODE_NIGHT_MASK
+                val ui = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
                 ui == Configuration.UI_MODE_NIGHT_YES
             }
         }
@@ -157,4 +157,13 @@ internal fun RemoteViews.applyChip(
             if (nightNow) R.drawable.widget_pill_dark else R.drawable.widget_pill_light,
         )
     }
+}
+
+internal fun RemoteViews.applyLoadingTone(day: WidgetPalette, night: WidgetPalette, alpha: Int, follow: Boolean, nightNow: Boolean) {
+    val dayPill = day.pillTone(alpha)
+    val nightPill = night.pillTone(alpha)
+    applyChip(R.id.widget_loading_label, dayPill, nightPill, follow, nightNow, day.dynamic || night.dynamic)
+    val dayText = if (WidgetPalette.contrast(dayPill, day.fg) >= 4.5) day.fg else day.bg
+    val nightText = if (WidgetPalette.contrast(nightPill, night.fg) >= 4.5) night.fg else night.bg
+    applyTone(R.id.widget_loading_label, "setTextColor", dayText, nightText, follow, nightNow)
 }

@@ -3,6 +3,7 @@ package ntmt.schedule.data
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -16,6 +17,8 @@ import kotlinx.coroutines.flow.map
 
 private val Context.ds by preferencesDataStore("ntmt")
 
+enum class ScheduleNotifyMode { Server, Activity }
+
 data class PrefState(
     val group: String? = null,
     val group2: String? = null,
@@ -26,16 +29,15 @@ data class PrefState(
     val autoRefreshTime: String = "06:00",
     val theme: String = "auto",
     val materialYou: Boolean = true,
+    val newYearEarly: Boolean = false,
     val tab: String = "Today",
     val launcher: String = "calendar",
-    val snapshot: String? = null,
     val lastMorning: String? = null,
     val lastAuto: String? = null,
     val highlightCourse: Boolean = true,
     val highlightWeekToday: Boolean = true,
     val showTomorrow: Boolean = true,
-    val liveWatch: Boolean = true,
-    val push: Boolean = true,
+    val scheduleNotifyMode: ScheduleNotifyMode = ScheduleNotifyMode.Server,
     val widgetNumber: Boolean = true,
     val widgetShowTime: Boolean = true,
     val widgetRoom: Boolean = true,
@@ -56,7 +58,9 @@ data class PrefState(
     val lastNotifiedUpdate: Int = 0,
     val updateExpandedOnce: Boolean = false,
     val backup: BackupState = BackupState(),
-)
+) {
+    fun watchesSchedule(mode: ScheduleNotifyMode) = notify && scheduleNotifyMode == mode
+}
 
 /** Папка кабинета, выбранная для резервной копии. [parent] нужен, чтобы проверить, что папка ещё есть на сервере */
 data class CabinetFolder(val url: String, val parent: String, val path: String) {
@@ -96,6 +100,7 @@ class Prefs(private val context: Context) {
     private val ART = stringPreferencesKey("autoRefreshTime")
     private val TH = stringPreferencesKey("theme")
     private val MY = booleanPreferencesKey("materialYou")
+    private val NY = booleanPreferencesKey("newYearEarly")
     private val T = stringPreferencesKey("tab")
     private val L = stringPreferencesKey("launcher")
     private val S = stringPreferencesKey("snapshot")
@@ -106,6 +111,7 @@ class Prefs(private val context: Context) {
     private val ST = booleanPreferencesKey("showTomorrow")
     private val LW = booleanPreferencesKey("liveWatch")
     private val PU = booleanPreferencesKey("push")
+    private val NM = stringPreferencesKey("scheduleNotifyMode")
     private val WN = booleanPreferencesKey("widgetNumber")
     private val WST = booleanPreferencesKey("widgetShowTime")
     private val WR = booleanPreferencesKey("widgetRoom")
@@ -140,26 +146,26 @@ class Prefs(private val context: Context) {
     private val BCPRINT = stringPreferencesKey("backupCabinetPrint")
 
     val state: Flow<PrefState> = context.ds.data.map { saved ->
+        val legacyChecksDisabled = saved[NM] == null && saved[PU] == false && saved[LW] == false
         PrefState(
             group = saved[G],
             group2 = saved[G2],
-            notify = saved[N] ?: true,
+            notify = saved[N] != false && !legacyChecksDisabled,
             morning = saved[M] ?: false,
             morningTime = normTime(saved[MT], "07:30"),
             autoRefresh = saved[AR] ?: true,
             autoRefreshTime = normTime(saved[ART], "06:00"),
             theme = saved[TH] ?: "auto",
             materialYou = saved[MY] ?: true,
+            newYearEarly = saved[NY] ?: false,
             tab = saved[T] ?: "Today",
             launcher = normLauncher(saved[L]),
-            snapshot = saved[S],
             lastMorning = saved[LM],
             lastAuto = saved[LA],
             highlightCourse = saved[HC] ?: true,
             highlightWeekToday = saved[HW] ?: true,
             showTomorrow = saved[ST] ?: true,
-            liveWatch = saved[LW] ?: true,
-            push = saved[PU] ?: true,
+            scheduleNotifyMode = readScheduleNotifyMode(saved),
             widgetNumber = saved[WN] ?: true,
             widgetShowTime = saved[WST] ?: true,
             widgetRoom = saved[WR] ?: true,
@@ -170,10 +176,7 @@ class Prefs(private val context: Context) {
             widgetOpen = saved[WO]?.let(::normTab)
                 ?: if (saved[G] != null || saved[T] != null || saved[S] != null) "Today" else "Cabinet",
             widgetAlpha = (saved[WA] ?: 100).coerceIn(10, 100),
-            updateChannel = when (saved[UC]) {
-                "beta" -> "beta"
-                else -> "stable"
-            },
+            updateChannel = "stable",
             updateNotify = saved[UN] ?: true,
             updateAuto = saved[UA] ?: true,
             updateCheckTime = normTime(saved[UCT], "09:00"),
@@ -199,17 +202,30 @@ class Prefs(private val context: Context) {
         )
     }
 
+    private fun readScheduleNotifyMode(saved: Preferences): ScheduleNotifyMode = when (saved[NM]) {
+        ScheduleNotifyMode.Activity.name -> ScheduleNotifyMode.Activity
+        ScheduleNotifyMode.Server.name -> ScheduleNotifyMode.Server
+        else -> {
+            // Если раньше работали оба режима, сохраняем серверную доставку.
+            if (saved[LW] != false && (saved[PU] == false || saved[N] == false)) {
+                ScheduleNotifyMode.Activity
+            } else {
+                ScheduleNotifyMode.Server
+            }
+        }
+    }
+
     suspend fun ensureUpdateDefaults() = context.ds.edit { saved ->
         // Источник «Сервер разработчика» убран в 2.1.1, остаётся только GitHub
         val oldSource = stringPreferencesKey("updateSource")
-        val hadSource = saved.contains(oldSource)
-        if (hadSource) saved.remove(oldSource)
-        if (saved[UC] != null || hadSource) return@edit
-        val legacy = saved.asMap().isNotEmpty()
-        if (legacy) {
-            saved[UC] = "beta"
-        } else {
-            saved[UC] = "stable"
+        val fresh = saved.asMap().isEmpty()
+        if (saved[UC] != "stable") {
+            saved.remove(AU)
+            saved.remove(LNU)
+        }
+        saved.remove(oldSource)
+        saved[UC] = "stable"
+        if (fresh) {
             saved[UN] = true
             saved[UA] = true
             saved[MY] = true
@@ -227,22 +243,25 @@ class Prefs(private val context: Context) {
         it[G2] = a
         it.remove(S)
     }
-    suspend fun setNotify(v: Boolean) = context.ds.edit { it[N] = v }
+    suspend fun setNotify(v: Boolean) = context.ds.edit {
+        it[NM] = readScheduleNotifyMode(it).name
+        it[N] = v
+    }
     suspend fun setMorning(v: Boolean) = context.ds.edit { it[M] = v }
     suspend fun setMorningTime(v: String) = context.ds.edit { it[MT] = normTime(v, "07:30") }
     suspend fun setAutoRefresh(v: Boolean) = context.ds.edit { it[AR] = v }
     suspend fun setAutoRefreshTime(v: String) = context.ds.edit { it[ART] = normTime(v, "06:00") }
     suspend fun setTheme(v: String) = context.ds.edit { it[TH] = v }
     suspend fun setMaterialYou(v: Boolean) = context.ds.edit { it[MY] = v }
+    suspend fun setNewYearEarly(v: Boolean) = context.ds.edit { it[NY] = v }
     suspend fun setTab(v: String) = context.ds.edit { it[T] = v }
-    suspend fun setSnapshot(v: String) = context.ds.edit { it[S] = v }
     suspend fun setLastMorning(v: String) = context.ds.edit { it[LM] = v }
     suspend fun setLastAuto(v: String) = context.ds.edit { it[LA] = v }
     suspend fun setHighlightCourse(v: Boolean) = context.ds.edit { it[HC] = v }
     suspend fun setHighlightWeekToday(v: Boolean) = context.ds.edit { it[HW] = v }
     suspend fun setShowTomorrow(v: Boolean) = context.ds.edit { it[ST] = v }
-    suspend fun setLiveWatch(v: Boolean) = context.ds.edit { it[LW] = v }
-    suspend fun setPush(v: Boolean) = context.ds.edit { it[PU] = v }
+    suspend fun setScheduleNotifyMode(mode: ScheduleNotifyMode) = context.ds.edit { it[NM] = mode.name }
+
     suspend fun setWidgetNumber(v: Boolean) = context.ds.edit { it[WN] = v }
     suspend fun setWidgetShowTime(v: Boolean) = context.ds.edit { it[WST] = v }
     suspend fun setWidgetRoom(v: Boolean) = context.ds.edit { it[WR] = v }
@@ -260,7 +279,6 @@ class Prefs(private val context: Context) {
 
     suspend fun setWidgetOpen(v: String) = context.ds.edit { it[WO] = normTab(v) }
     suspend fun setWidgetAlpha(v: Int) = context.ds.edit { it[WA] = v.coerceIn(10, 100) }
-    suspend fun setUpdateChannel(v: String) = context.ds.edit { it[UC] = if (v == "stable") "stable" else "beta" }
     suspend fun setUpdateNotify(v: Boolean) = context.ds.edit { it[UN] = v }
     suspend fun setUpdateAuto(v: Boolean) = context.ds.edit { it[UA] = v }
     suspend fun setUpdateCheckTime(v: String) = context.ds.edit { it[UCT] = normTime(v, "09:00") }

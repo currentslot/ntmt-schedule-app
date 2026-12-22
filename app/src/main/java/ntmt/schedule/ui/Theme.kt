@@ -17,9 +17,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 
 // Палитра 3.0: один красный тон на всех ролях. Раньше вторичный цвет был синим, а незаданные роли
 // (третичный, оттенок поверхности, обводки) брались из стандартной фиолетовой схемы и спорили с красным.
@@ -118,18 +115,7 @@ internal fun Color.readable(prefer: Color): Color {
     return if (contrast(this, light) >= contrast(this, dark)) light else dark
 }
 
-private val Type = Typography(
-    headlineSmall = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Normal, lineHeight = 28.sp),
-    titleLarge = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Normal, lineHeight = 28.sp),
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 22.sp),
-    titleSmall = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 22.sp),
-    bodyLarge = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Normal, lineHeight = 22.sp),
-    bodyMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Normal, lineHeight = 22.sp),
-    bodySmall = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, lineHeight = 18.sp),
-    labelLarge = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp),
-    labelMedium = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp),
-    labelSmall = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp),
-)
+private val Type = Typography()
 
 @Composable
 fun NtmtTheme(
@@ -145,7 +131,8 @@ fun NtmtTheme(
     val config = androidx.compose.ui.platform.LocalConfiguration.current
     val scheme = androidx.compose.runtime.remember(dark, materialYou, config) {
         if (materialYou && Build.VERSION.SDK_INT >= 31) {
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            runCatching { if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context) }
+                .getOrElse { if (dark) Dark else Light }
         } else if (dark) {
             Dark
         } else {
