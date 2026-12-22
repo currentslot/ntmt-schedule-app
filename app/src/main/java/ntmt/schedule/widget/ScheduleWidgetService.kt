@@ -116,8 +116,9 @@ internal class WidgetLines(private val context: android.content.Context, private
             NtmtApi.nextWeek(date) -> "${date.dayOfWeek.ru()}: пар нет"
             else -> "Завтра пар нет"
         }))
-        return ordered.flatMap { (key, lessons) ->
-            val n = NtmtApi.PAIRS.indexOf(key).let { if (it < 0) "" else "${it + 1}" }
+        return ordered.flatMapIndexed { index, (key, lessons) ->
+            val n = if (ntmt.schedule.data.Nti.owns(group)) ntmt.schedule.data.Nti.pairNumber(key, index).toString()
+                else NtmtApi.PAIRS.indexOf(key).let { if (it < 0) "" else "${it + 1}" }
             val range = NtmtApi.pairRanges(group, key).firstOrNull()
             val time = when {
                 !st.widgetShowTime -> ""

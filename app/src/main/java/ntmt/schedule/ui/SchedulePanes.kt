@@ -3,6 +3,12 @@ package ntmt.schedule.ui
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.draw.drawWithCache
@@ -287,7 +293,7 @@ internal fun TodayPane(
                     if (items.isEmpty()) {
                         EmptyPairs(today = dayOffset == 0, big = true)
                     } else {
-                        items.forEach { (key, lessons) -> LessonCard(group, key, lessons, marks[key]) }
+                        items.forEachIndexed { index, (key, lessons) -> LessonCard(group, key, lessons, marks[key], index) }
                     }
                     Spacer(Modifier.height(bottomSpace))
                 }
@@ -694,38 +700,104 @@ internal fun WeekPane(
     }
 }
 
+private const val WEEK_COUNT = 10_401
+private const val CURRENT_WEEK = WEEK_COUNT / 2
+private val WEEK_DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale("ru"))
+
+private fun LocalDate.weekLabel(withYear: Boolean = false): String {
+    val end = plusDays(6)
+    val first = if (withYear && year != end.year) WEEK_DATE else DAY_MONTH
+    return "${format(first)} – ${end.format(if (withYear) WEEK_DATE else DAY_MONTH)}"
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NtiWeek(group: String, weeks: GroupWeeks, semester: Int, highlight: Boolean, topTick: Int) {
     val today = NtmtApi.today()
-    var shift by remember(group, topTick) { mutableIntStateOf(0) }
-    val monday = today.with(DayOfWeek.MONDAY).plusWeeks(shift.toLong())
-    val dates = (0L..6L).map { monday.plusDays(it) }
-    val days = dates.map { day -> day to NtmtApi.ordered(NtmtApi.slotsFor(weeks, day)) }.filter { it.second.isNotEmpty() }
-    val list = rememberLazyListState()
-    LaunchedEffect(monday, group, topTick) { list.scrollToItem(0) }
+    val anchor = today.with(DayOfWeek.MONDAY)
+    fun monday(page: Int) = anchor.plusWeeks((page - CURRENT_WEEK).toLong())
+    val pager = key(group, semester) { rememberPagerState(initialPage = CURRENT_WEEK) { WEEK_COUNT } }
+    val scope = rememberCoroutineScope()
+    var picking by remember(group, semester) { mutableStateOf(false) }
+    fun select(page: Int) {
+        picking = false
+        scope.launch { pager.animateScrollToPage(page.coerceIn(0, WEEK_COUNT - 1), animationSpec = tween(300)) }
+    }
+    LaunchedEffect(topTick) {
+        if (topTick > 0) pager.animateScrollToPage(CURRENT_WEEK, animationSpec = tween(300))
+    }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Неделя", NtmtApi.SEMESTERS[semester] ?: "Расписание НТИ")
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-            StripArrow(Icons.Outlined.ChevronLeft, "Предыдущая неделя") { shift-- }
-            Box(Modifier.weight(1f).clickable { shift = 0 }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-                Text("${monday.format(DAY_MONTH)} – ${dates.last().format(DAY_MONTH)}", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth().height(56.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            StripArrow(Icons.Outlined.ChevronLeft, "Предыдущая неделя") { select(pager.targetPage - 1) }
+            Box(Modifier.weight(1f).fillMaxHeight().clip(Ui.Inner).background(MaterialTheme.colorScheme.surfaceContainer)
+                .clickable(onClickLabel = "Выбрать период") { picking = true }.padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center) {
+                AnimatedContent(pager.settledPage, contentAlignment = Alignment.Center, transitionSpec = {
+                    val direction = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(190)) { direction * it / 3 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(170)) { -direction * it / 3 } + fadeOut(tween(130)))
+                }, label = "nti-week-range") { page ->
+                    Text(monday(page).weekLabel(), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                }
             }
-            StripArrow(Icons.Outlined.ChevronRight, "Следующая неделя") { shift++ }
+            StripArrow(Icons.Outlined.ChevronRight, "Следующая неделя") { select(pager.targetPage + 1) }
         }
-        LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (days.isEmpty()) item { StateBox("На этой неделе пар нет", hint = "Проверьте соседние недели или файлы НТИ в меню группы") }
-            items(days) { (day, rows) ->
-                val marks = if (day == today) NtmtApi.pairMarks(group, rows.map { it.first }) else emptyMap()
-                BlockCard(highlighted = highlight && day == today) {
-                    Text("${day.dayOfWeek.ru()}, ${day.format(DAY_MONTH)}", style = Ui.CardTitle,
-                        modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp))
-                    rows.forEachIndexed { index, (key, lessons) ->
-                        if (index > 0) RowDivider()
-                        LessonRow(group, key, lessons, marks[key])
+        Spacer(Modifier.height(10.dp))
+        HorizontalPager(
+            state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), pageSpacing = 16.dp,
+            flingBehavior = PagerDefaults.flingBehavior(state = pager, snapAnimationSpec = tween(240)),
+        ) { page ->
+            val start = monday(page)
+            val days = remember(start, weeks) {
+                (0L..6L).map { start.plusDays(it) }.map { day ->
+                    day to NtmtApi.ordered(NtmtApi.slotsFor(weeks, day))
+                }.filter { it.second.isNotEmpty() }
+            }
+            val list = rememberLazyListState()
+            LaunchedEffect(topTick) {
+                if (topTick > 0 && page == CURRENT_WEEK) list.animateScrollToItem(0)
+            }
+            LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (days.isEmpty()) item { StateBox("На этой неделе пар нет", hint = "Проверьте соседние недели или файлы НТИ в меню группы") }
+                items(days) { (day, rows) ->
+                    val marks = if (day == today) NtmtApi.pairMarks(group, rows.map { it.first }) else emptyMap()
+                    BlockCard(highlighted = highlight && day == today) {
+                        Text("${day.dayOfWeek.ru()}, ${day.format(DAY_MONTH)}", style = Ui.CardTitle,
+                            modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp))
+                        rows.forEachIndexed { index, (key, lessons) ->
+                            if (index > 0) RowDivider()
+                            LessonRow(group, key, lessons, marks[key], index)
+                        }
                     }
                 }
             }
         }
+    }
+    if (picking) {
+        val selected = pager.settledPage
+        val scheme = MaterialTheme.colorScheme
+        AlertDialog(
+            onDismissRequest = { picking = false },
+            title = { Text("Выберите период") },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 336.dp),
+                    state = rememberLazyListState((selected - 2).coerceAtLeast(0))) {
+                    items(WEEK_COUNT) { page ->
+                        val active = page == selected
+                        Text(monday(page).weekLabel(withYear = true),
+                            modifier = Modifier.fillMaxWidth().clip(Ui.Inner)
+                                .background(if (active) scheme.primaryContainer else Color.Transparent)
+                                .clickable { select(page) }.padding(horizontal = 12.dp, vertical = 15.dp),
+                            color = if (active) scheme.onPrimaryContainer else scheme.onSurface,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { select(CURRENT_WEEK) }) { Text("Текущая неделя") } },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Отмена") } },
+        )
     }
 }
 
@@ -848,7 +920,8 @@ internal fun EmptyPairs(today: Boolean, big: Boolean) {
     }
 }
 
-private fun pairNumber(key: String): String {
+private fun pairNumber(group: String, key: String, index: Int): String {
+    if (Nti.owns(group)) return Nti.pairNumber(key, index).toString()
     val n = NtmtApi.PAIRS.indexOf(key.substringBefore("-").trim()) + 1
     return if (n > 0) "$n" else if (key.firstOrNull()?.isDigit() == true) "◷" else key.take(2)
 }
@@ -861,7 +934,7 @@ private fun timeText(group: String, key: String, lessons: List<Lesson>): String 
 
 /** Крупная карточка пары на вкладке «Сегодня» */
 @Composable
-private fun LessonCard(group: String, key: String, lessons: List<Lesson>, mark: String?, modifier: Modifier = Modifier) {
+private fun LessonCard(group: String, key: String, lessons: List<Lesson>, mark: String?, index: Int, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val now = mark == "now"
     val background by animateColorAsState(
@@ -885,7 +958,7 @@ private fun LessonCard(group: String, key: String, lessons: List<Lesson>, mark: 
         modifier = modifier.fillMaxWidth().snowCap(),
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
-            NumberDot(pairNumber(key), size = 42.dp, strong = now)
+            NumberDot(pairNumber(group, key, index), size = 42.dp, strong = now)
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -907,11 +980,11 @@ private fun LessonCard(group: String, key: String, lessons: List<Lesson>, mark: 
 
 /** Плотная строка пары внутри карточки дня на вкладке «Неделя» */
 @Composable
-private fun LessonRow(group: String, key: String, lessons: List<Lesson>, mark: String?) {
+private fun LessonRow(group: String, key: String, lessons: List<Lesson>, mark: String?, index: Int = 0) {
     val scheme = MaterialTheme.colorScheme
     val now = mark == "now"
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-        NumberDot(pairNumber(key), size = 30.dp, strong = now)
+        NumberDot(pairNumber(group, key, index), size = 30.dp, strong = now)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(

@@ -31,7 +31,7 @@ android {
         applicationId = "ntmt.schedule"
         minSdk = 26
         targetSdk = 35
-        versionCode = 150
+        versionCode = 151
         versionName = "3.1 Stable"
     }
     signingConfigs {

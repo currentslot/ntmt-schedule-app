@@ -16,8 +16,13 @@ object Nti {
         val (d, m, y) = match.destructured
         return runCatching { LocalDate.of(y.toInt(), m.toInt(), d.toInt()).toString() }.getOrDefault(raw)
     }
+    private fun slotNumber(key: String) = NtmtApi.PAIRS.indexOf(key.substringBefore('-').trim()) + 1
+
+    // На сессии вместо номера приходит время. Считаем слоты дня, а не подгруппы.
+    fun pairNumber(key: String, index: Int) = slotNumber(key).takeIf { it > 0 } ?: (index + 1)
+
     fun time(key: String): String {
-        val number = NtmtApi.PAIRS.indexOf(key.substringBefore('-').trim()) + 1
+        val number = slotNumber(key)
         if (number > 0) return (if ('-' in key) evening else bells)[number].orEmpty()
         return clock.replace(key) { "${it.groupValues[1]}:${it.groupValues[2]}" }
     }

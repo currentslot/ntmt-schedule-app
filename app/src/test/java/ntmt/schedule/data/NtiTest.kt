@@ -24,6 +24,17 @@ class NtiTest {
         assertTrue(Nti.start("9.00") < Nti.start("10.30"))
     }
 
+    @Test fun numbersPreserveOfficialSlotsAndCountTimedSessionsInOrder() {
+        assertEquals(3, Nti.pairNumber("III", 0))
+        assertEquals(2, Nti.pairNumber("II - В", 0))
+        assertEquals(1, Nti.pairNumber("18.00", 0))
+        val lesson = Lesson("Зачёт", "101", null)
+        val rows = NtmtApi.ordered(mapOf("18:00" to listOf(lesson), "9.00" to listOf(lesson, lesson)))
+        assertEquals(listOf("9.00" to 1, "18:00" to 2), rows.mapIndexed { i, row ->
+            row.first to Nti.pairNumber(row.first, i)
+        })
+    }
+
     @Test fun documentLinksAreRestrictedToSchoolFiles() {
         val links = Nti.documents("""<a href="/data/pages/103/file.xlsx"><img src="x">Сессия</a>
           <a href="/data/pages/103/file.xlsx">Копия</a>
